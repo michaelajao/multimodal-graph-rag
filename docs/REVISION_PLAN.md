@@ -1218,5 +1218,157 @@ applied.
 - **Example table.** The SPIQA example in `tab:examples` was swapped for a question that is not
   text-recoverable: 21143eebbd590db1.
 
-**Not run (balance $10.86 on 2026-11-17):** Qwen on the figure sets,
-+both and shuffled, flagged caption arms, repeats.
+**Figure-set judge calibration and flagged caption arms (2026-11-18, on the desktop; $5.00 cap, start
+balance $10.8618).** Two jobs, no manuscript edits.
+
+Job 1, synthetic calibration of GPT-6.1 Sol as the figure-set accuracy judge, with `rag judge-calibration
+--questions data/questions/questions_<set>.json --judge gpt-6.1-sol --output
+artifacts/runs/calibration_<set>_gpt-6.1-sol.jsonl` (same `ANSWER_PROMPT` and client settings as the
+in-run accuracy judge; the judge sees no image, as in the runs). Each question's reference is judged as
+the generated answer (must be 1) and the next differing reference in the set is the decoy (must be 0).
+All 634 calls completed, none failed, every verdict 0 or 1, no duplicated keys:
+
+| set | references accepted | decoys rejected | cost |
+|---|---|---|---|
+| SPIQA screened (150) | 150 / 150 | 150 / 150 | $0.1795 |
+| SPIQA flagged (132) | 132 / 132 | 132 / 132 | $0.1411 |
+| PubLayNet figures (35) | 35 / 35 | 35 / 35 | $0.0346 |
+
+Total $0.355 ($0.00056 a call; the dry run said $1.16). Files
+`artifacts/runs/calibration_{spiqa_native_primary,spiqa_native_flagged,publaynet_figures}_gpt-6.1-sol.jsonl`;
+logs `logs/calibration_*_sol.log`.
+
+Job 2, flagged caption arms on the 132 flagged SPIQA questions. The task named
+`configs/spiqa_native_flagged_captions.json`, but that file is the full design (baseline, +multimodal,
++both; normal, closed-book, shuffled, oracle-image) and is not what the screened caption traces ran. The
+screened traces came from `configs/spiqa_native_visual_captions_lean.json` (+multimodal and
+control:oracle-image, accuracy only, judge and vision judge GPT-6.1 Sol), so a matching
+`configs/spiqa_native_flagged_captions_lean.json` was created (same file with the flagged question set
+and name; untracked, not committed). Command, one generator at a time:
+`rag evaluate --config configs/spiqa_native_flagged_captions_lean.json --model <gen> --budget-usd <cap>`
+(caps $0.8 for Scout, Luna and Gemma, $2.0 for Gemini), started 16 s apart. Projection before starting
+from the screened caption traces' records (generation plus judge, $1.238 Gemini, $0.272 Gemma, $0.285
+Luna, $0.290 Scout per 150 questions) scaled to 132: $1.83 for the four, and $2.4 with Job 1.
+
+Every one of the four processes stopped with exit code 1 at the same place, after question 34 of 132
+and 70 records, with no traceback in its log. The question after it (44d16b94b806058f) contains a Greek
+alpha, and the progress line is written to a cp1252 console stream, so this is almost certainly a
+UnicodeEncodeError on that print. Each was resumed with `PYTHONUTF8=1 PYTHONIOENCODING=utf-8` and
+`--resume <trace>` (the same command plus `--resume`), after which it ran through. No answer was scored
+from a failed call. The cause was not fixed in the code (no source edit was made); future runs on the
+desktop should set the two environment variables. Logs `logs/flagged_captions_lean_<gen>.log` and
+`..._resume.log`.
+
+Traces (each 264 records, 132 `+multimodal` and 132 `control:oracle-image`, 0 errors, 0 empty answers, no
+duplicated question and system pair), primary accuracy (Sol, from the trace records):
+
+| generator | trace | `+multimodal` | `control:oracle-image` | generation | in-run judge |
+|---|---|---|---|---|---|
+| llama4-scout | `trace_questions_spiqa_native_flagged_captions_llama4-scout_20261118_232013.jsonl` | 35/132 (0.265) | 65/132 (0.492) | $0.0295 | $0.2069 |
+| gpt-6-luna | `..._gpt-6-luna_20261118_232029.jsonl` | 47/132 (0.356) | 71/132 (0.538) | $0.0466 | $0.1804 |
+| gemma-4-31b | `..._gemma-4-31b_20261118_232044.jsonl` | 31/132 (0.235) | 57/132 (0.432) | $0.0403 | $0.1782 |
+| gemini-3.8-flash | `..._gemini-3.8-flash_20261118_232100.jsonl` | 32/132 (0.242) | 63/132 (0.477) | $0.8586 | $0.1901 |
+
+Recorded cost of the four traces $1.7307 (generation $0.9751, judge $0.7556), against the $1.83
+projection. Summaries are `summary_*` and `detail_*` files with the same stamps. Spot-check of
+`+multimodal` and oracle records (luna trace, questions 0366d20729a6301e and 9e067a9abc14e495): the
+`+multimodal` record carries 5 text passages and 5 image items, of which the top three are marked "(sent)"
+and ranks 4 and 5 "(scored only)", all with caption text as content; the oracle record carries 5 text
+passages and one item marked "oracle-gold (sent)". Input tokens are 926 and 957 against 813 and 805
+for the oracle arm, which is text only, so no pixels went out. Not yet joined to the other arms, so
+these accuracies are not a result until `rag multimodal-analysis` is rerun; the paper's `tab:mm` dashes
+for the flagged caption columns have not been touched.
+
+Second accuracy judge, `rag judge-pass <four traces> --questions
+data/questions/questions_spiqa_native_flagged.json --pass second-accuracy --judge deepseek-v4-pro
+--fraction 0.2` (projected total $2.4 at the time, under the $4.50 threshold): 52 verdicts a trace, 208
+in all, no failures, all 0 or 1, cost by record $0.1409 ($0.0244 Gemini, $0.0439 Gemma, $0.0395 Luna,
+$0.0331 Scout; the dry run said $0.19). Verdicts are in the four
+`judgements_questions_spiqa_native_flagged_captions_*_20261118_*.jsonl` files; log
+`logs/flagged_captions_second.log`. Agreement with the primary judge, adjudication by Opus 5.5 of any
+disagreements, and the evidence-state and sufficiency passes were not run.
+
+Balance: $10.8618 before, $8.6541 after (a drop of $2.208 against $2.227 recorded: calibration $0.355,
+captions $1.731, second judge $0.141; the account balance lags).
+
+**Flagged caption cells and calibration written into the paper (2026-11-19, no calls).** These
+results supersede the notes above saying the flagged caption cells and agreement were not computed.
+
+- **Analysis, `artifacts/runs/multimodal_rq3_flagged_captions.json`.** Built with package functions;
+  `multimodal_rq3.json` is reproduced unchanged, so the eight Holm p-values do not move.
+  - Flagged +multimodal (captions) is 0.275 and the oracle caption is 0.485.
+  - Captions minus text-only is +0.034 (+0.009 to +0.063), unadjusted p=0.017, exploratory and
+    outside the family.
+  - Oracle image minus oracle caption is +0.195 (+0.134 to +0.256).
+  - The gold caption was among the 3 sent for 20 of 132.
+- **Second judge on the 208 new answers:** 95.2% agreement (kappa 0.90). Pooled over all figure-set
+  samples this is 1,396 of 1,456 (95.9%, kappa 0.91). The 10 new disagreements were not adjudicated.
+- **Manuscript.**
+  - Section 4.1 and Limitations now give the figure-judge synthetic calibration (150/150, 132/132,
+    35/35); the figure judge has no stability check.
+  - The `tab:mm` dashes are filled, and a Results sentence and the Discussion carry the flagged
+    caption gain.
+  - The `tab:deviations` row now says the flagged caption arms were run.
+  - A verifier recomputed every number from the raw traces and found no mismatch.
+- **Still not run on the new traces:** adjudication, evidence states, sufficiency and faithfulness.
+
+**Remaining judge passes on the flagged caption traces (2026-11-24, on the desktop; approved at about
+$1, stop line $1.20 recorded, start balance $8.6440).** The four
+`trace_questions_spiqa_native_flagged_captions_*_20261118_*.jsonl` traces, one trace per call, with
+`PYTHONUTF8=1 PYTHONIOENCODING=utf-8`. The judgements files as they stood before are in
+`artifacts/runs/pre_flagged_captions_passes/`. No manuscript edit was made. All 335 calls completed,
+none failed, every value is 0 or 1 with a justification, every entry matches a trace record and no
+key is duplicated.
+
+- **Adjudication,** `--pass adjudicate --judge claude-opus-5.5`: 10 calls (Scout 2, Luna 3, Gemma 1,
+  Gemini 4), $0.0892. Opus keeps the primary verdict on 4 and overturns it on 6 (five 0 to 1, one 1
+  to 0). Under adjudication `+multimodal` gains one correct answer (Gemini, db5d69b20a9a64e5) and the
+  oracle caption arm a net three (Gemma +1, Gemini +3, Scout -1).
+- **Sufficiency,** `--pass sufficiency --judge gpt-6.1-sol --correctness primary --vision-mode
+  captions`: 116 calls (Scout 28, Luna 39, Gemma 24, Gemini 25), $0.2662, $0.0023 a call. Of the
+  correct `+multimodal` answers without the gold caption among the three sent, the judge found the
+  evidence sufficient for 73 of 116 (Scout 15/28, Luna 25/39, Gemma 17/24, Gemini 16/25). One more
+  call with `--correctness judge` ($0.0025, sufficient) covers the answer that adjudication made
+  correct, so the Gemini judgements file holds 26 sufficiency entries, 25 of which belong to the
+  primary-verdict count.
+- **Vision faithfulness,** `--pass second-faithfulness --judge gpt-6.1-sol --fraction 0.2
+  --vision-mode captions`: 208 calls (52 a trace, 26 per arm), $0.5123, $0.0025 a call. Faithful
+  165 of 208 (0.793): `+multimodal` 85/104, `control:oracle-image` 80/104; Scout 35/52, Luna 40/52,
+  Gemma 49/52, Gemini 41/52. Scout is again the lowest. As on the other sets, an abstention can be
+  judged either way, so this is not a result until read against the answer-level labels.
+- **Evidence states** (no calls), `rag evidence-states ... --corpus-dir spiqa_corpus --image-dir
+  spiqa_images --correctness primary`, in `artifacts/runs/evidence_states_spiqa_flagged_captions.csv`
+  with an `_adjudicated` copy (`--correctness judge`). 1,056 answers, none awaiting sufficiency.
+  Primary `+multimodal` (528): complete retrieval 29, evidence-use failure 51, non-gold supported 73,
+  unsupported 43, retrieval failure 332. Oracle caption (528): complete retrieval 256, evidence-use
+  failure 272. Adjudicated: 29, 51, 74, 43, 331 and 259, 269. The 29 + 51 = 80 matches the gold
+  caption being among the three sent for 20 of 132 questions, and 29 + 73 + 43 = 145 and 256 match
+  the trace accuracies above. These traces have no closed-book arm, so state 4 is not assigned.
+- **Cost.** Recorded $0.8702 (dry runs said $1.19); the balance read $7.7815 afterwards, a drop of
+  $0.8625. Logs are `logs/flagged_captions_{adjudicate,sufficiency,faith}_{1..4}.log`,
+  `logs/flagged_captions_sufficiency_adjudicated.log` and `logs/flagged_captions_passes_driver.log`.
+
+**Flagged caption passes written into the paper (2026-11-24, no calls).**
+`docs/figure_faithfulness_summary.py` (new, replaces the lost scratchpad `faith_summary.py`) writes
+`artifacts/runs/figure_faithfulness_summary.json` from the 20 figure-set traces: 952 faithfulness
+verdicts over five sets, the adjudication counts and the caption-arm sufficiency shares. On the four
+earlier sets it reproduces `faithfulness_figure_sets.json` with no mismatch, and a recount gives 32
+HotpotQA disagreements with the primary kept on 11, as the paper says. Manuscript edits:
+
+- Judge-agreement paragraph: 92 disagreements, primary kept on 44 of the 60 on the figure sets (4 of
+  the 10 on flagged captions); under adjudication the flagged `+multimodal` caption arm goes from
+  0.275 to 0.277 and the oracle caption arm from 0.485 to 0.491. The sentence saying no adjudication
+  was run on those answers is removed.
+- Family-overlap paragraph: Luna 201 of 238 faithful against 555 of 714 for the other three; Luna is
+  below Gemma and Gemini on the flagged caption set.
+- RQ3 faithfulness paragraph: flagged caption arms 0.793 (0.733 to 0.843) of 208; Scout range 0.483
+  to 0.673 against 0.769 to 0.942; gold-received split 0.758 against 0.845; correct answers higher in
+  four of nine cells (by 0.01 to 0.44) and lower in five (by 0.02 to 0.10).
+- RQ4 caption sufficiency sentence: 73 of the 116 on the flagged set (63%); adjudicated 74 of 117.
+
+The PDF builds (56 pages, no undefined references). A verifier recomputed every number in the four
+passages from the raw judgements and traces and found no mismatch. It noted that the accuracy split
+fits "neither shows faithfulness rising with evidence use" only loosely (four of nine cells are
+higher, two by 0.21 and 0.44, with every interval pair overlapping); the sentence was left as it was.
+
+**Not run (balance $7.78 on 2026-11-24):** Qwen on the figure sets, +both and shuffled, repeats.

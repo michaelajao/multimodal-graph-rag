@@ -47,6 +47,10 @@ part of it that bears on a task before changing results or the paper.
   from measured spend in earlier traces instead. The account balance lags.
 - Start parallel `conda run` jobs at least 15 s apart, or they clash on a
   temp file and exit with code 3.
+- Set `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` before `rag` runs on the
+  desktop. The Windows console otherwise crashes on the progress line of a
+  question containing a non-ASCII character such as a Greek letter; the run
+  resumes cleanly with `--resume <trace>`.
 - Traces and `judgements_*.jsonl` sit in `artifacts/runs/` (not tracked).
   Judge passes resume from the judgements file. `stratified_sample` is a
   deterministic ranking cut, so a larger fraction extends a sample without
