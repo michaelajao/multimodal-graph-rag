@@ -1,10 +1,10 @@
 """Captioning and OCR helpers shared by every ingester.
 
 Captions are produced by the same vision model for every corpus so the caption
-channel has identical semantics across PubLayNet, SPIQA, DocBank, and
-DocLayNet. In smoke mode nothing is captioned and nothing is written in its
-place; an uncaptioned crop is rejected later by the image index rather than
-carried through as a placeholder string.
+channel has identical semantics across PubLayNet and SPIQA. In smoke mode
+nothing is captioned and nothing is written in its place; an uncaptioned crop
+is rejected later by the image index rather than carried through as a
+placeholder string.
 """
 
 from __future__ import annotations

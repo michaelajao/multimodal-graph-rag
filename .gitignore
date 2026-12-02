@@ -17,10 +17,6 @@ spiqa_download/
 spiqa_images/*.png
 spiqa_images/*.jpg
 hotpotqa_corpus/
-docbank_corpus/
-docbank_images/
-doclaynet_corpus/
-doclaynet_images/
 
 # Retrieval caches
 .cache/
@@ -33,7 +29,7 @@ artifacts/tables/*
 !artifacts/tables/legacy/
 artifacts/figures/*
 !artifacts/figures/legacy/
-# Runtime logs at the repository root only; archive/logs/ is kept for provenance.
+# Runtime logs
 /logs/
 
 # Python and tooling

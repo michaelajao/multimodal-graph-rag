@@ -18,9 +18,10 @@ part of it that bears on a task before changing results or the paper.
 - Branch `consolidate-pipeline`. The user's fork is
   `github.com/michaelajao/multimodal-graph-rag` (public). Upstream is
   `sokistar24/multimodal-graph-rag`, which must never be pushed to. Remote
-  names differ by machine: on the laptop the fork is `origin` and Soki's repo
-  is `upstream`; on the desktop the fork is `michaelajao` and `origin` is
-  Soki's repo. Check `git remote -v` before any push.
+  names differ by machine: on the laptop the fork is `fork` and `origin` is
+  Soki's repo; on the desktop the fork is `michaelajao` and `origin` is
+  Soki's repo. `origin` is never the push target. Check `git remote -v`
+  before any push.
 - Commit as the user. No `Co-Authored-By` or "Generated with Claude" lines in
   commits or PR bodies. Commit or push only when asked.
 - Pull before starting work and push when stopping.

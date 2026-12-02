@@ -1417,3 +1417,23 @@ Private builds must put the scratch folder first on `TEXINPUTS` (`.;<Graph_Rag>;
   section, a new `tab:deviations` row and the AI declaration, in red until the shares are filled.
 - The spot-check crops were re-fetched on the laptop: SPIQA from the test-A images zip, PubLayNet re-cut
   from shard 0 of small-publaynet-wds with the ingest crop rule.
+
+**Repository cleanup (2026-12-02, laptop, no calls).** Removed from the tree; everything is still in
+the git history at commit `d68218c`, so the paths named in the sections above resolve there.
+
+- `archive/` (the prefix-bug runs, the scripts superseded by the package, the old question-generation
+  logs, the first submission's report and 100-page question sets, and the pip freeze). The sentence in
+  section 11 that the prefix-bug runs stay in `archive/invalid_runs` no longer holds.
+- `protocols/` (the annotation guide, which predates the SPIQA authorship correction and the author
+  spot-check, and two empty annotation templates). `rag audit-graph` now writes to
+  `artifacts/runs/graph_triple_audit_sample.csv` by default.
+- `configs/pricing_2026-09-10.json`, which no run was priced from, and `docs/cost_model_2026-09-10.py`
+  and `docs/cost_model_2026-10-20.py`, the estimates of section 15 that the measured costs above replace.
+- The DocBank and DocLayNet ingesters, which no config used.
+- Three toy question files from before the benchmarks were adopted (`questions_generated.json`,
+  `questions_multihop.json`, `questions_visual.json`).
+
+Kept: `artifacts/{runs,tables,figures}/legacy`, `configs/pricing_2026-09-03.json` and the
+first-submission question sets, because the arXiv version reports those runs; every config, including
+the full-design ones that were not run; and `artifacts/spotcheck/` unchanged while the author check is
+in progress. The README was rewritten to describe the revision as run.

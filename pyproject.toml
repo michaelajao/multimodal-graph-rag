@@ -59,7 +59,7 @@ addopts = "-q"
 [tool.ruff]
 target-version = "py311"
 line-length = 88
-extend-exclude = ["archive", "tmp", "paper"]
+extend-exclude = ["tmp", "paper"]
 
 [tool.ruff.lint]
 # E/W/F: pycodestyle + pyflakes (PEP 8). I: import ordering with all imports at

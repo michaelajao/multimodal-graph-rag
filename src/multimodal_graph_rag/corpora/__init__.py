@@ -27,12 +27,6 @@ CORPORA: dict[str, CorpusSpec] = {
     "hotpotqa": CorpusSpec(
         "hotpotqa", Path("hotpotqa_corpus"), None, False, "paragraph"
     ),
-    "docbank": CorpusSpec(
-        "docbank", Path("docbank_corpus"), Path("docbank_images"), True, "page"
-    ),
-    "doclaynet": CorpusSpec(
-        "doclaynet", Path("doclaynet_corpus"), Path("doclaynet_images"), True, "page"
-    ),
 }
 
 

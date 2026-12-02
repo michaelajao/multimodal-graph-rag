@@ -20,25 +20,34 @@ src/multimodal_graph_rag/
   config.py              ExperimentConfig with a deterministic identity hash
   schemas.py             QuestionRecord, EvidenceBundle, RunRecord, question file I/O
   errors.py              explicit error types (provider, pricing, cache, evidence)
-  corpora/               loaders, captioning/OCR, and the five ingesters
+  corpora/               loaders, captioning/OCR, and the HotpotQA, SPIQA and
+                         PubLayNet ingesters
   questions/             validators and the authoring protocols
   retrieval/             dense TextIndex, KnowledgeGraph, graph expansion,
                          CLIP image index, lexical/random controls, metrics
   pipelines/             systems under comparison, evidence-control arms,
                          and the evaluation runner
-  evaluation/            judges, attribution states, leakage screening,
-                         audit instruments, paired inference
+  evaluation/            judges and post-hoc judge passes, evidence states,
+                         leakage screening, question review, triple judging,
+                         pooled and multimodal analyses
   artifacts/             manifests, run selection, tables, figures
-configs/                 experiment configs and the frozen pricing snapshot
+configs/                 experiment configs and the frozen pricing snapshots
 data/questions/          released question sets
 data/graphs/             extracted-triple caches (one per corpus)
+docs/                    REVISION_PLAN.md (plan, decisions and run log), the
+                         scripts that turn analysis reports into the paper's
+                         table rows, and the architecture diagram
+artifacts/spotcheck/     samples, offline labeller and scorers for the author
+                         spot-check and the third-model audit
 artifacts/runs/legacy/   the run files behind the first submission
-artifacts/{tables,figures}/legacy/   tables and figures as submitted
-protocols/               human-annotation instruments
-docs/                    architecture diagram
-archive/                 invalid runs, superseded scripts, logs, old submissions
+artifacts/{tables,figures}/legacy/   tables and figures as first submitted
 tests/                   offline test suite with a deterministic fake client
 ```
+
+New runs write their traces, summaries and judgement files to
+`artifacts/runs/`, which is not tracked. Superseded scripts, the runs
+invalidated by the source-prefix bug and the first submission's report were
+removed from the tree on 2026-12-02 and remain in the git history.
 
 ## Installation
 
@@ -67,11 +76,14 @@ python -c "import torch; print(torch.cuda.get_device_name(0), torch.version.cuda
 
 Provider keys are read from the environment (and `.env`) when a command that
 needs them starts. Every model, generator, judge, and embedding alike, is
-served through OpenRouter under one `OPENROUTER_API_KEY`. The two open-weight
-Llama generators are pinned to one upstream provider each, so the served
-quantisation cannot change between runs. The roster is seven generators: the
-four legacy models, Qwen 3.7 Flash, and two strong-tier models (Gemini 3.8
-Flash and Qwen 3.8 Max). Prices are frozen per model in `configs/pricing_*.json`.
+served through OpenRouter under one `OPENROUTER_API_KEY`. The open-weight
+generators are pinned to one upstream provider each, so the served
+quantisation cannot change between runs. The revision configs run five
+generators (Llama 4 Scout, GPT-6 Luna, Gemma 4 31B, Gemini 3.8 Flash and
+Qwen 3.8 Max); the registry in `clients.py` also keeps the first submission's
+models so its runs can still be read. Prices are frozen per model in
+`configs/pricing_2026-10-20.json`; `pricing_2026-09-03.json` is the snapshot
+the first submission's runs cite.
 `TESSERACT_CMD` points at the Tesseract binary if it is not on `PATH`. No key
 is required to run the tests or a dry run.
 
@@ -113,7 +125,7 @@ rag questions --protocol figure --config configs/publaynet_figures.json --image-
 rag questions --protocol caption-matched --config configs/spiqa_cross_paper.json --pixel-file data/questions/questions_spiqa_figures.json --image-dir spiqa_images --out data/questions/questions_spiqa_figures_caption.json
 rag questions --protocol cross-paper --config configs/spiqa_cross_paper.json --corpus-dir spiqa_corpus --out data/questions/questions_spiqa_multihop_cross.json --target 50
 
-# ...or convert SPIQA's own human-curated QA, which needs no model and no keys
+# ...or convert SPIQA's own test-A QA, which needs no model and no keys
 rag questions --protocol spiqa-native --gold-file data/questions/spiqa_gold_qa.json --image-dir spiqa_images --out data/questions/questions_spiqa_native.json --target 0
 rag questions --protocol spiqa-native --gold-file data/questions/spiqa_gold_qa.json --image-dir spiqa_images --out data/questions/questions_spiqa_native_primary.json --target 150 --exclude-flagged
 rag questions --protocol spiqa-native --gold-file data/questions/spiqa_gold_qa.json --image-dir spiqa_images --out data/questions/questions_spiqa_native_flagged.json --target 0 --only-flagged
@@ -123,17 +135,26 @@ rag evaluate --config configs/primary_revision.json --dry-run
 rag evaluate --config configs/primary_revision.json --limit 5      # pilot
 rag evaluate --config configs/primary_revision.json
 
-# 4. Retrieval-only comparison of every passage arm (pre-registered primary outcome)
+# 4. Retrieval-only comparison of every passage arm (pre-specified primary outcome)
 rag retrieval-ab --config configs/primary_revision.json
 
-# 5. Freeze the runs a reported table may use, validate, and build tables and figures
-rag freeze-manifest --summary artifacts/runs/summary_*.csv --release-id r1 --question-set data/questions/questions_hotpotqa_bridge.json --output configs/release_manifest.json
-rag validate-release --manifest configs/release_manifest.json
-rag artifacts --manifest configs/release_manifest.json --out artifacts
+# 5. Judge passes over saved traces (resumable; each has a --dry-run)
+rag judge-pass artifacts/runs/trace_<run>.jsonl --questions data/questions/questions_hotpotqa_bridge.json --pass sufficiency --judge gpt-6.1-sol
+rag evidence-states artifacts/runs/trace_<run>.jsonl --questions data/questions/questions_hotpotqa_bridge.json --corpus-dir hotpotqa_corpus --output artifacts/runs/evidence_states.csv
 
-# Exploratory tables from a directory scan (never a release artifact)
-rag artifacts --scan artifacts/runs/legacy --out artifacts/exploratory
+# 6. The analyses behind the paper's tables
+rag pooled-analysis <one trace per generator> --questions data/questions/questions_hotpotqa_bridge.json --split "+KGret=baseline" --output artifacts/runs/pooled_hotpotqa_bridge.json
+rag holm-family artifacts/runs/pooled_hotpotqa_bridge.json artifacts/runs/pooled_hotpotqa_comparison.json
+rag multimodal-analysis --help      # the RQ3 table and tests, from the figure-set traces
+python docs/paper_tables.py artifacts/runs/pooled_hotpotqa_bridge.json artifacts/runs/pooled_hotpotqa_comparison.json
 ```
+
+The figure sets ran from the `*_lean.json` configs, which keep a reduced set
+of arms and judge accuracy only in the run; the configs without that suffix
+hold the full design that was planned. `rag freeze-manifest`,
+`rag validate-release` and `rag artifacts` build tables and figures from a
+checksummed manifest or a directory scan; they produced the first submission's
+tables from `artifacts/runs/legacy`.
 
 Each evaluation writes three timestamped files that are never overwritten:
 `summary_*.csv` (one row per system), `detail_*.csv` (one row per question),
@@ -181,17 +202,23 @@ determines what a result can be claimed to show.
 
 | set                                           | n                   | authored by                                                                            |
 |-----------------------------------------------|---------------------|----------------------------------------------------------------------------------------|
-| `questions_spiqa_native`                      | 579 (447 unflagged) | **SPIQA test-A curators — human question, human answer, human crop-level provenance**  |
+| `questions_spiqa_native`                      | 579 (447 unflagged) | SPIQA test-A: generated by Gemini 1.5 Pro and filtered by hand by the SPIQA authors    |
 | `questions_spiqa_native_primary` / `_flagged` | 150 + 132           | the screened sample and every caption-flagged item of the set above                    |
-| `questions_hotpotqa_bridge` / `_comparison`   | 100 + 100           | **HotpotQA annotators — human questions and human supporting facts**                   |
+| `questions_hotpotqa_bridge` / `_comparison`   | 100 + 100           | HotpotQA annotators (human questions and human supporting facts)                       |
 | `questions_spiqa_multihop_cross`              | 50                  | DeepSeek, seeded from the triple store (`graph_seeded`)                                |
-| PubLayNet and SPIQA text/multihop/figure sets | 26–50 each          | DeepSeek (text) or Claude Haiku (figures)                                              |
+| `questions_publaynet_figures`                 | 35                  | Claude Haiku, pixel-only figure questions                                              |
+| other PubLayNet and SPIQA sets                | 30–35 each          | DeepSeek (text) or Claude Haiku (figures); first submission only                       |
 
-Two consequences worth keeping in view. The graph-seeded cross-document set
-is an **in-graph mechanism test**, not evidence that graph retrieval helps in
-general: its questions were built from entities the graph already contains.
-And the HotpotQA and SPIQA-native sets are independent of this project
-entirely, so they carry no such construction advantage.
+The SPIQA items carry the `spiqa_native_human` construction label and the
+configs' `question_authorship` field says "human". Both predate the correction
+above and are left unchanged because they are part of each run's identity
+hash.
+
+Two consequences follow. The graph-seeded cross-document set is an in-graph
+mechanism test, not evidence that graph retrieval helps in general, because
+its questions were built from entities the graph already contains. The
+HotpotQA and SPIQA-native sets were written outside this project, so they
+carry no such construction advantage.
 
 `spiqa-native` conversion runs the leakage screen against both the pipeline
 caption and the author caption and labels each item; it does not filter the
@@ -209,54 +236,65 @@ rag audit-figures data/questions/questions_spiqa_figures.json spiqa_images/capti
 rag paired-analysis artifacts/runs/detail_<run>.csv --treatment +KGret
 rag clean-questions data/questions/questions_spiqa_text.json
 
-# Draws a stratified sample for an optional human audit; nothing depends on it
-rag audit-graph data/graphs/triples_cache_spiqa_corpus.json --corpus spiqa --count 200
+# Model review of a model-authored set, model-judged triple precision, judge calibration
+rag review-questions data/questions/questions_publaynet_figures.json --author claude-haiku --reviewer gpt-6.1-sol --corpus-dir publaynet_corpus --image-dir publaynet_images --output artifacts/runs/review_questions_publaynet_figures.jsonl --dry-run
+rag judge-triples --dry-run
+rag judge-calibration --questions data/questions/questions_hotpotqa_bridge.json --judge deepseek-v4-pro --output artifacts/runs/calibration_hotpotqa_bridge.jsonl --dry-run
 ```
 
 The leakage screen labels a clean programmatic result `screened_unflagged`,
-never "verified". `graph-grounding` reports **grounding, not precision**: it
-shows a triple's endpoints occur in the passage it claims to come from, which
-makes a low rate strong evidence of extraction error, but it cannot tell
-whether the relation is correct. Paired contrasts report bootstrap confidence
-intervals, exact McNemar tests, and continuity-corrected odds ratios;
-generator rows are not independent replications.
+never "verified". `graph-grounding` reports grounding, not precision: it
+shows that a triple's endpoints occur in the passage it claims to come from,
+which makes a low rate strong evidence of extraction error, but it cannot tell
+whether the relation is correct; `judge-triples` adds a model-judged
+entailment label on a sample.
+
+Results pooled over generators come from `rag pooled-analysis`: a
+question-level cluster bootstrap for the intervals and a sign-flip permutation
+test on per-question mean differences for the p-values, Holm-adjusted within a
+family by `rag holm-family`. The five answers to one question are not treated
+as independent. `rag paired-analysis` gives the paired bootstrap and exact
+McNemar test for one generator's detail file.
 
 Every run also scores answers against the reference with `em`, `f1`, and
-`contains` alongside the judge verdict. Where the reference is a short span —
-HotpotQA in particular — exact match and F1 are the benchmark's official
-metrics and should carry the headline claim, because they involve no judge
-model. `protocols/ANNOTATION_GUIDE.md` records what this does and does not
-license.
+`contains` alongside the judge verdict. `f1` follows the official HotpotQA
+scorer, including its yes/no rule, and `contains` matches whole tokens. On
+HotpotQA, where the reference is a short span, exact match and F1 are the
+benchmark's own metrics and carry the graph claims, because they involve no
+judge model.
 
 ## Provenance rules
 
-- Reported tables are built only from runs listed in a checksummed release
-  manifest. `rag validate-release` rejects missing, modified, archived, or
-  error-containing run files.
-- Cells are never backfilled across timestamps; a directory scan selects one
-  newest valid run per question set and generator as a unit.
+- Every number in the paper is read from a file in `artifacts/runs/`: a
+  trace, a judgements file, or an analysis report built from them.
+- A trace is never overwritten. A stopped run is continued with `--resume`,
+  and a judge pass resumes from its judgements file.
+- The config hash, which includes the generator token cap, is written into
+  every record, and a trace is only resumed under the config that wrote it.
 - Prices are frozen in `configs/pricing_<date>.json`; a model without a
   frozen price cannot be charged and the capture date is written into every
   summary row.
-- The graph-seeded SPIQA cross-paper set is labelled `graph_seeded` and must
-  be reported separately from any independently authored set.
+- The graph-seeded SPIQA cross-paper set is labelled `graph_seeded` and is
+  reported separately from the independently authored sets.
 
 ## Status of the revision
 
-The package implements the interfaces, controls, and safeguards for the major
-revision. The released runs under `artifacts/runs/legacy/` are historical
-evidence for the first submission; the equal-budget retrieval comparators, the
-established graph-retriever comparison, and the oracle-image control have not
-been run yet (the document-image retriever was dropped and is future work) and must not be reported as
-complete until their frozen manifests exist.
+The runs for the revision are complete: the HotpotQA bridge and comparison
+sets on five generators with every passage arm, the HippoRAG 2 comparator and
+the control arms; the SPIQA cross-paper set on the same generators with the
+dense baseline, `+KG` and `+KGret`; and the SPIQA and PubLayNet figure sets
+on four generators. `docs/REVISION_PLAN.md` holds the plan, each
+decision, and a dated log of every run with its cost (section 17); what was
+planned and not carried out is listed there and in the paper's table of
+deviations. The runs under `artifacts/runs/legacy/` belong to the first
+submission and none of their results is reported in the revision.
 
-**No new human annotation is being collected.** The study rests on the human
-judgement already embedded in the benchmarks it uses — SPIQA's curated QA and
-HotpotQA's questions and supporting facts — plus reference-based scoring
-(`em`, `f1`, `contains`) computed against those human-written answers, the
-four control arms, and `rag graph-grounding`. The consequences, including what
-therefore cannot be claimed, are set out in `protocols/ANNOTATION_GUIDE.md`
-and must be carried into the limitations.
+The judges, the question review and the triple labels are model judgements.
+They are checked by synthetic calibration, a second judge with an adjudicator
+on disagreements, and a blind audit by a third model. An author spot-check of
+the samples in `artifacts/spotcheck/`, with the audit model's labels shown as
+proposals, is in progress. None of this is independent human annotation, and
+the paper's limitations say so.
 
 ## Development
 

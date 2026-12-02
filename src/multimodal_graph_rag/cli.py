@@ -35,7 +35,7 @@ from .clients import (
     load_pricing,
 )
 from .config import ExperimentConfig, load_experiment_config
-from .corpora import corpus_spec, docbank, doclaynet, hotpotqa, publaynet, spiqa
+from .corpora import corpus_spec, hotpotqa, publaynet, spiqa
 from .corpora.loaders import iter_corpus_chunks
 from .errors import ConfigurationError, MultimodalGraphRagError
 from .evaluation import triple_judging
@@ -113,6 +113,8 @@ from .schemas import load_questions
 QUESTIONS_DIR = Path("data/questions")
 GRAPHS_DIR = Path("data/graphs")
 SPIQA_DOWNLOAD_DIR = Path("spiqa_download")
+# The snapshot every revision run was priced from.
+DEFAULT_PRICING = "configs/pricing_2026-10-20.json"
 
 
 def _client(pricing_path: str | Path) -> ModelClient:
@@ -169,7 +171,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             seed=spiqa.DEFAULT_SEED,
             smoke=args.smoke,
         )
-    elif config.corpus == "hotpotqa":
+    else:
         report = hotpotqa.ingest(
             corpus_dir=config.corpus_dir,
             questions_dir=QUESTIONS_DIR,
@@ -177,23 +179,6 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             evaluate=args.eval,
             seed=config.seed or hotpotqa.DEFAULT_SEED,
             clean=args.clean,
-            smoke=args.smoke,
-        )
-    elif config.corpus == "docbank":
-        report = docbank.ingest(
-            corpus_dir=config.corpus_dir,
-            image_dir=image_dir,
-            client=client,
-            limit=args.limit,
-            smoke=args.smoke,
-        )
-    else:
-        report = doclaynet.ingest(
-            corpus_dir=config.corpus_dir,
-            image_dir=image_dir,
-            client=client,
-            limit=args.limit,
-            category_filter=args.category,
             smoke=args.smoke,
         )
     print(json.dumps(report.__dict__, indent=2))
@@ -916,9 +901,7 @@ def build_parser() -> argparse.ArgumentParser:
         "ingest", help="build a corpus from its public dataset"
     )
     ingest.add_argument("--config", required=True)
-    ingest.add_argument(
-        "--limit", type=int, default=1000, help="pages (PubLayNet, DocBank, DocLayNet)"
-    )
+    ingest.add_argument("--limit", type=int, default=1000, help="PubLayNet pages")
     ingest.add_argument("--shards", type=int, default=None, help="PubLayNet shard cap")
     ingest.add_argument("--papers", type=int, default=100, help="SPIQA papers")
     ingest.add_argument(
@@ -932,9 +915,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ingest.add_argument(
         "--clean", action="store_true", help="wipe the HotpotQA corpus first"
-    )
-    ingest.add_argument(
-        "--category", default=None, help="DocLayNet doc_category filter"
     )
     ingest.add_argument("--smoke", action="store_true", help="few items, no captioning")
     ingest.set_defaults(handler=cmd_ingest)
@@ -1081,7 +1061,7 @@ def build_parser() -> argparse.ArgumentParser:
         "PubLayNet cache also holds entries of the corpus it was rebuilt from)",
     )
     audit_graph.add_argument(
-        "--output", default="protocols/graph_triple_audit_sample.csv"
+        "--output", default="artifacts/runs/graph_triple_audit_sample.csv"
     )
     audit_graph.set_defaults(handler=cmd_audit_graph)
 
@@ -1117,7 +1097,7 @@ def build_parser() -> argparse.ArgumentParser:
     judge_pass.add_argument(
         "--vision-mode", choices=("pixels", "captions"), default="captions"
     )
-    judge_pass.add_argument("--pricing", default="configs/pricing_2026-10-20.json")
+    judge_pass.add_argument("--pricing", default=DEFAULT_PRICING)
     judge_pass.add_argument("--dry-run", action="store_true")
     judge_pass.set_defaults(handler=cmd_judge_pass)
 
@@ -1138,7 +1118,7 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--output", required=True, help="append-only verdicts (.jsonl)")
     review.add_argument("--summary", default=None, help="default: beside --output")
     review.add_argument("--items-csv", default=None, help="default: beside --output")
-    review.add_argument("--pricing", default="configs/pricing_2026-10-20.json")
+    review.add_argument("--pricing", default=DEFAULT_PRICING)
     review.add_argument("--dry-run", action="store_true")
     review.set_defaults(handler=cmd_review_questions)
 
@@ -1171,7 +1151,7 @@ def build_parser() -> argparse.ArgumentParser:
     triples.add_argument("--seed", type=int, default=20260903)
     triples.add_argument("--output", default="artifacts/runs/triple_judgements.jsonl")
     triples.add_argument("--summary", default="artifacts/runs/triple_precision.json")
-    triples.add_argument("--pricing", default="configs/pricing_2026-10-20.json")
+    triples.add_argument("--pricing", default=DEFAULT_PRICING)
     triples.add_argument("--dry-run", action="store_true")
     triples.set_defaults(handler=cmd_judge_triples)
 
@@ -1222,7 +1202,7 @@ def build_parser() -> argparse.ArgumentParser:
     calibration.add_argument("--questions", required=True)
     calibration.add_argument("--judge", required=True)
     calibration.add_argument("--output", required=True)
-    calibration.add_argument("--pricing", default="configs/pricing_2026-10-20.json")
+    calibration.add_argument("--pricing", default=DEFAULT_PRICING)
     calibration.add_argument("--dry-run", action="store_true")
     calibration.set_defaults(handler=cmd_judge_calibration)
 
