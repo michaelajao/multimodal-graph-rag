@@ -11,7 +11,8 @@ Before spending anything:
 
 1. Confirm you are on the desktop (the `rag` command imports PyTorch, which
    the laptop blocks) and that `git status` is clean and up to date.
-2. Read the config and the relevant part of `docs/REVISION_PLAN.md`, and
+2. Read the config and the relevant part of the old run log
+   (`git show dbc9a4c:docs/REVISION_PLAN.md`), and
    check that no trace or judgements file for this run already exists in
    `artifacts/runs/`. Passes resume, so never start a fresh copy of a run
    that can be resumed.
@@ -29,6 +30,6 @@ While running:
 
 When done, report the trace and judgements files written, questions and
 generators completed, errors, cost from the trace records, and the balance
-before and after. Append a dated entry to section 17 of
-`docs/REVISION_PLAN.md` that records what ran and what did not. Do not edit
-the manuscript and do not commit.
+before and after, and say plainly what ran and what did not (there is no
+run-log file any more, so the report is the record). Do not edit the
+manuscript and do not commit.

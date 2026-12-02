@@ -21,21 +21,16 @@ hotpotqa_corpus/
 # Retrieval caches
 .cache/
 
-# Run outputs: only frozen, manifest-listed runs are committed under artifacts/runs/release/
-artifacts/runs/*
-!artifacts/runs/legacy/
-!artifacts/runs/release/
-artifacts/tables/*
-!artifacts/tables/legacy/
-artifacts/figures/*
-!artifacts/figures/legacy/
+# Run outputs
+artifacts/runs/
+artifacts/tables/
+artifacts/figures/
 # Runtime logs
 /logs/
 
 # Python and tooling
 __pycache__/
 *.pyc
-.pytest_cache/
 .ruff_cache/
 .uv-cache/
 .uv-python/

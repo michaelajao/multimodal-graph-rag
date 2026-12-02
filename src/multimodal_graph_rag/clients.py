@@ -173,7 +173,7 @@ MODELS: dict[str, ModelSpec] = {
         vision=False,
         base_url=OPENROUTER_BASE_URL,
     ),
-    # --- OpenRouter roster, chosen 2026-09-10 (docs/REVISION_PLAN.md section 15);
+    # --- OpenRouter roster, chosen 2026-09-10;
     # judges changed on 2026-10-20: GPT-6.1 Sol replaces Claude Sonnet 5 as
     # primary judge, Opus 5.5 replaces Opus 5, Grok 4.7 replaces Grok 4.3.
     # One key covers every family below; OpenRouter is OpenAI-compatible.

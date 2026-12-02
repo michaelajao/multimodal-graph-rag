@@ -13,7 +13,8 @@ counts, sample sizes, agreement rates, kappa, costs, percentages):
 1. Find the artifact it should come from, under `artifacts/runs/` (for RQ3,
    `multimodal_rq3.json` and `multimodal_rq3_adjudicated.json`; for
    HotpotQA and cross-paper results, the pooled-analysis and
-   evidence-state outputs; `docs/REVISION_PLAN.md` section 17 says which run
+   evidence-state outputs; section 17 of the old plan,
+   `git show dbc9a4c:docs/REVISION_PLAN.md`, says which run
    produced what). If you must compute it from traces, write a short Python
    script in a temporary folder and run it with plain `python` (no paid
    calls; the `rag` command does not run on the laptop).

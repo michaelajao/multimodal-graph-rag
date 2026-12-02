@@ -1026,9 +1026,7 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--scan", help="results directory (exploratory only)")
     artifacts.add_argument("--out", default="artifacts")
     artifacts.add_argument("--spiqa-corpus", default="spiqa_corpus")
-    artifacts.add_argument(
-        "--spiqa-figures", default=str(QUESTIONS_DIR / "questions_spiqa_figures.json")
-    )
+    artifacts.add_argument("--spiqa-figures", default=None)
     artifacts.set_defaults(handler=cmd_artifacts)
 
     validate = commands.add_parser(

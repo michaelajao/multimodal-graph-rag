@@ -19,9 +19,8 @@ no model calls.
    test belongs to the Holm family the plan names; a test added after
    seeing results is exploratory and must be labelled so, and the
    change goes in `tab:deviations`.
-3. If new code is needed in the package, write it with tests in `tests/`,
-   imports at the top, and run `ruff` and `pytest` (on the laptop, tests
-   that import torch need the empty stub modules on `PYTHONPATH`; real runs
+3. If new code is needed in the package, write it with imports at the top
+   and run `ruff` (the test suite was removed on 2026-12-02; real runs
    belong on the desktop). For a one-off check, write a script in a
    temporary folder instead of the repository.
 

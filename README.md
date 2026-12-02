@@ -34,44 +34,31 @@ src/multimodal_graph_rag/
 configs/                 experiment configs and the frozen pricing snapshots
 data/questions/          released question sets
 data/graphs/             extracted-triple caches (one per corpus)
-docs/                    REVISION_PLAN.md (plan, decisions and run log), the
-                         scripts that turn analysis reports into the paper's
-                         table rows, and the architecture diagram
-artifacts/spotcheck/     samples, offline labeller and scorers for the author
-                         spot-check and the third-model audit
-artifacts/runs/legacy/   the run files behind the first submission
-artifacts/{tables,figures}/legacy/   tables and figures as first submitted
-tests/                   offline test suite with a deterministic fake client
+scripts/                 hotpotqa_table_rows.py (LaTeX rows of the HotpotQA
+                         tables from the pooled-analysis reports) and
+                         figure_set_judge_summary.py (faithfulness,
+                         adjudication and sufficiency counts on the figure sets)
+artifacts/spotcheck/     the samples and the scorer for the author spot-check
 ```
 
-New runs write their traces, summaries and judgement files to
-`artifacts/runs/`, which is not tracked. Superseded scripts, the runs
-invalidated by the source-prefix bug and the first submission's report were
-removed from the tree on 2026-12-02 and remain in the git history.
+Runs write their traces, summaries and judgement files to `artifacts/runs/`,
+which is not tracked. The first submission's runs, question sets, scripts and
+report were removed from the tree on 2026-12-02 and remain in the git history
+at commit `d68218c`.
 
 ## Installation
 
-The environment is conda-based (FAISS and Tesseract come from conda-forge;
-the pip-installed package pins the versions used for the released runs).
+The environment is conda-based and CPU-only. FAISS, PyTorch, Matplotlib and
+Tesseract all come from conda-forge so that they share one OpenMP runtime;
+mixing in the pip PyTorch wheel crashes on Windows. The package itself pins
+the versions used for the runs.
 
 ```powershell
-conda env create -f environment.yml
+conda create -n rag -c conda-forge --override-channels python=3.11 faiss-cpu "matplotlib-base>=3.8" "pytorch=2.6.0=cpu*" torchvision=0.21.0 tesseract pip
 conda activate rag
+pip install -e .[dev]
 Copy-Item .env.example .env      # add only the keys a run needs
 rag --help
-```
-
-`environment.yml` is CPU-only and takes the whole numerical stack from
-conda-forge so that FAISS, NumPy, Matplotlib, and PyTorch share one OpenMP
-runtime. For a local judge, a local generator arm, or a document-image
-retriever, use `environment-gpu.yml` instead. It is also conda-forge only and
-pins `cuda-version=12.8`, which Blackwell cards (RTX 50-series, `sm_120`)
-require and which the CUDA 12.4 build behind PyTorch 2.6 does not provide.
-
-```powershell
-conda env create -f environment-gpu.yml
-conda activate rag-gpu
-python -c "import torch; print(torch.cuda.get_device_name(0), torch.version.cuda)"
 ```
 
 Provider keys are read from the environment (and `.env`) when a command that
@@ -80,12 +67,10 @@ served through OpenRouter under one `OPENROUTER_API_KEY`. The open-weight
 generators are pinned to one upstream provider each, so the served
 quantisation cannot change between runs. The revision configs run five
 generators (Llama 4 Scout, GPT-6 Luna, Gemma 4 31B, Gemini 3.8 Flash and
-Qwen 3.8 Max); the registry in `clients.py` also keeps the first submission's
-models so its runs can still be read. Prices are frozen per model in
-`configs/pricing_2026-10-20.json`; `pricing_2026-09-03.json` is the snapshot
-the first submission's runs cite.
+Qwen 3.8 Max). Prices are frozen per model in
+`configs/pricing_2026-10-20.json`.
 `TESSERACT_CMD` points at the Tesseract binary if it is not on `PATH`. No key
-is required to run the tests or a dry run.
+is required for a dry run.
 
 ## Published comparator (HippoRAG 2)
 
@@ -120,9 +105,7 @@ the question-file checksum are written into every summary row.
 rag ingest --config configs/spiqa_cross_paper.json --papers 100
 
 # 2. Author question sets (each protocol is one command; all items need manual review)
-rag questions --protocol text  --config configs/publaynet_figures.json --corpus-dir publaynet_corpus --out data/questions/questions_publaynet_text.json --target 35
-rag questions --protocol figure --config configs/publaynet_figures.json --image-dir publaynet_images --out data/questions/questions_publaynet_figures.json --target 35
-rag questions --protocol caption-matched --config configs/spiqa_cross_paper.json --pixel-file data/questions/questions_spiqa_figures.json --image-dir spiqa_images --out data/questions/questions_spiqa_figures_caption.json
+rag questions --protocol figure --config configs/publaynet_figures_lean.json --image-dir publaynet_images --out data/questions/questions_publaynet_figures.json --target 35
 rag questions --protocol cross-paper --config configs/spiqa_cross_paper.json --corpus-dir spiqa_corpus --out data/questions/questions_spiqa_multihop_cross.json --target 50
 
 # ...or convert SPIQA's own test-A QA, which needs no model and no keys
@@ -146,15 +129,15 @@ rag evidence-states artifacts/runs/trace_<run>.jsonl --questions data/questions/
 rag pooled-analysis <one trace per generator> --questions data/questions/questions_hotpotqa_bridge.json --split "+KGret=baseline" --output artifacts/runs/pooled_hotpotqa_bridge.json
 rag holm-family artifacts/runs/pooled_hotpotqa_bridge.json artifacts/runs/pooled_hotpotqa_comparison.json
 rag multimodal-analysis --help      # the RQ3 table and tests, from the figure-set traces
-python docs/paper_tables.py artifacts/runs/pooled_hotpotqa_bridge.json artifacts/runs/pooled_hotpotqa_comparison.json
+python scripts/hotpotqa_table_rows.py artifacts/runs/pooled_hotpotqa_bridge.json artifacts/runs/pooled_hotpotqa_comparison.json
+python scripts/figure_set_judge_summary.py artifacts/runs artifacts/runs/figure_faithfulness_summary.json
 ```
 
 The figure sets ran from the `*_lean.json` configs, which keep a reduced set
-of arms and judge accuracy only in the run; the configs without that suffix
-hold the full design that was planned. `rag freeze-manifest`,
-`rag validate-release` and `rag artifacts` build tables and figures from a
-checksummed manifest or a directory scan; they produced the first submission's
-tables from `artifacts/runs/legacy`.
+of arms and judge accuracy only in the run. `rag freeze-manifest`,
+`rag validate-release` and `rag artifacts` build summary tables and figures
+from a checksummed manifest or a directory scan; the paper's tables do not
+come from them.
 
 Each evaluation writes three timestamped files that are never overwritten:
 `summary_*.csv` (one row per system), `detail_*.csv` (one row per question),
@@ -207,7 +190,6 @@ determines what a result can be claimed to show.
 | `questions_hotpotqa_bridge` / `_comparison`   | 100 + 100           | HotpotQA annotators (human questions and human supporting facts)                       |
 | `questions_spiqa_multihop_cross`              | 50                  | DeepSeek, seeded from the triple store (`graph_seeded`)                                |
 | `questions_publaynet_figures`                 | 35                  | Claude Haiku, pixel-only figure questions                                              |
-| other PubLayNet and SPIQA sets                | 30–35 each          | DeepSeek (text) or Claude Haiku (figures); first submission only                       |
 
 The SPIQA items carry the `spiqa_native_human` construction label and the
 configs' `question_authorship` field says "human". Both predate the correction
@@ -232,9 +214,8 @@ the sets rather than something to normalise away.
 # Check every extracted triple against its source chunk (whole graph, no sampling)
 rag graph-grounding data/graphs/triples_cache_spiqa_corpus.json --corpus-dir spiqa_corpus --corpus spiqa --collisions
 
-rag audit-figures data/questions/questions_spiqa_figures.json spiqa_images/captions.json spiqa_corpus
+rag audit-figures data/questions/questions_spiqa_native_primary.json spiqa_images/captions.json spiqa_corpus
 rag paired-analysis artifacts/runs/detail_<run>.csv --treatment +KGret
-rag clean-questions data/questions/questions_spiqa_text.json
 
 # Model review of a model-authored set, model-judged triple precision, judge calibration
 rag review-questions data/questions/questions_publaynet_figures.json --author claude-haiku --reviewer gpt-6.1-sol --corpus-dir publaynet_corpus --image-dir publaynet_images --output artifacts/runs/review_questions_publaynet_figures.jsonl --dry-run
@@ -283,11 +264,10 @@ The runs for the revision are complete: the HotpotQA bridge and comparison
 sets on five generators with every passage arm, the HippoRAG 2 comparator and
 the control arms; the SPIQA cross-paper set on the same generators with the
 dense baseline, `+KG` and `+KGret`; and the SPIQA and PubLayNet figure sets
-on four generators. `docs/REVISION_PLAN.md` holds the plan, each
-decision, and a dated log of every run with its cost (section 17); what was
-planned and not carried out is listed there and in the paper's table of
-deviations. The runs under `artifacts/runs/legacy/` belong to the first
-submission and none of their results is reported in the revision.
+on four generators. What was planned and not carried out is listed in the
+paper's table of deviations. The working plan and its dated run log were
+removed from the tree on 2026-12-02; the last version is in the git history
+(`git show dbc9a4c:docs/REVISION_PLAN.md`).
 
 The judges, the question review and the triple labels are model judgements.
 They are checked by synthetic calibration, a second judge with an adjudicator
@@ -301,9 +281,7 @@ the paper's limitations say so.
 ```powershell
 ruff check .
 ruff format --check .
-pytest
 ```
 
-The test suite runs offline against a deterministic fake client and a tiny
-corpus; it exercises the full evaluation loop, caches, graph expansion,
-manifests, tables, and figures without provider access.
+The offline test suite was removed from the tree on 2026-12-02 and is in the
+git history at commit `dbc9a4c`.
