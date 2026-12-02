@@ -38,6 +38,8 @@ details { margin-top: 10px; } summary { cursor: pointer; color: var(--accent); }
 .choice button.on1 { background: var(--yes); color: #fff; border-color: var(--yes); }
 .choice button.on0 { background: var(--no); color: #fff; border-color: var(--no); }
 .choice button.onu { background: var(--warn); color: #fff; border-color: var(--warn); }
+.choice button.prop { outline: 2px dashed var(--accent); outline-offset: 1px; }
+.proposal { border-left: 3px solid var(--warn); padding-left: 12px; }
 .reveal { border-left: 3px solid var(--accent); padding-left: 12px; }
 .agree { color: var(--yes); font-weight: 600; } .disagree { color: var(--no); font-weight: 600; }
 .nav { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -61,11 +63,12 @@ kbd { font-size: 12px; border: 1px solid var(--line); border-radius: 4px; paddin
 </header>
 <main>
   <div id="start" class="card">
-    <p>Enter your labeller name above (<b>author1</b> or <b>author2</b>), then pick a sheet. For each item, give your own label first.
-    The model's verdict appears only after you have labelled every question for the item.</p>
+    <p>Enter your labeller name above (<b>author1</b> or <b>author2</b>), then pick a sheet. Each item shows the label
+    proposed by Claude Fable 5.2 (dashed outline) and its reason. Read the item, then accept the proposal or change any
+    answer you disagree with. The stored verdict being checked appears once every question is answered.</p>
     <p class="meta">Labels are saved in this browser as you go. Export often, and send the exported CSV to whoever runs
     <code>score_labels.py</code>. Keys: <kbd>1</kbd> yes, <kbd>0</kbd> no, <kbd>?</kbd> unsure (first open question),
-    <kbd>&rarr;</kbd>/<kbd>Enter</kbd> next, <kbd>&larr;</kbd> previous, <kbd>u</kbd> next unlabelled.</p>
+    <kbd>a</kbd> accept the proposal and go to the next item, <kbd>&rarr;</kbd>/<kbd>Enter</kbd> next, <kbd>&larr;</kbd> previous, <kbd>u</kbd> next unlabelled.</p>
   </div>
   <div id="item" class="hidden">
     <div class="card">
@@ -81,6 +84,8 @@ kbd { font-size: 12px; border: 1px solid var(--line); border-radius: 4px; paddin
       <details id="extrawrap"><summary>More context</summary><div id="extra"></div></details>
     </div>
     <div class="card">
+      <div class="proposal" id="proposal"></div>
+      <div style="margin:10px 0"><button id="accept">Accept proposal (a)</button></div>
       <div id="questions"></div>
       <div class="field-label">Note (say why for any "no" or "unsure")</div>
       <textarea id="note"></textarea>
@@ -113,10 +118,14 @@ function render() {
   $("imgs").innerHTML = item.images.map((p) => `<a href="${esc(p)}" target="_blank"><img src="${esc(p)}" alt="crop ${esc(p)}"></a>`).join("");
   $("questions").innerHTML = item.fields.map(([f, label]) => {
     const v = r.labels[f];
-    const cls = (x) => (v === x ? (x === "?" ? "onu" : "on" + x) : "");
+    const p = (item.proposed.labels || {})[f];
+    const cls = (x) => (v === x ? (x === "?" ? "onu" : "on" + x) : "") + (p === x ? " prop" : "");
     return `<div class="q"><div>${esc(label)}</div><div class="choice" data-f="${f}">
       <button data-v="1" class="${cls("1")}">Yes</button><button data-v="0" class="${cls("0")}">No</button><button data-v="?" class="${cls("?")}">Unsure</button></div></div>`;
   }).join("");
+  const pl = item.proposed.labels || {};
+  $("proposal").innerHTML = `<div class="field-label">Proposed by Claude Fable 5.2</div><div>${item.fields.map(([f]) =>
+    `${esc(f)}: ${pl[f] === undefined ? "none" : esc(pl[f])}`).join(", ")}</div>${block([["Reason", item.proposed.reason]])}`;
   $("note").value = r.note || "";
   const complete = done(r, item);
   $("revealcard").classList.toggle("hidden", !complete);
@@ -145,8 +154,16 @@ function fillSheetSelect(db) {
 }
 function setLabel(f, v) {
   const sheet = DATA[sheetIdx], item = sheet.items[itemIdx]; const db = load(); const r = rec(db, sheet, item);
-  r.labels[f] = v; r.ts = new Date().toISOString(); save(db); render();
+  r.labels[f] = v; r.mode = "proposal_shown"; r.ts = new Date().toISOString(); save(db); render();
 }
+function acceptProposal(advance) {
+  const sheet = DATA[sheetIdx], item = sheet.items[itemIdx]; const db = load(); const r = rec(db, sheet, item);
+  const pl = item.proposed.labels || {};
+  for (const [f] of item.fields) if (pl[f] !== undefined && pl[f] !== "") r.labels[f] = pl[f];
+  r.mode = "proposal_shown"; r.ts = new Date().toISOString(); save(db);
+  if (advance && done(r, item)) go(1); else render();
+}
+$("accept").onclick = () => acceptProposal(false);
 $("questions").addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return; setLabel(b.parentElement.dataset.f, b.dataset.v);
 });
@@ -171,15 +188,16 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowRight" || e.key === "Enter") go(1);
   else if (e.key === "ArrowLeft") go(-1);
   else if (e.key === "u") nextUnlabelled();
+  else if (e.key === "a") acceptProposal(true);
 });
 function csvCell(s) { s = String(s ?? ""); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 $("export").onclick = () => {
   const who = $("who").value.trim(); if (!who) { $("who").focus(); return; }
-  const db = load(); const lines = [["labeller", "sheet", "item_key", "field", "own_label", "stored_label", "note", "labelled_at"].join(",")];
+  const db = load(); const lines = [["labeller", "sheet", "item_key", "field", "own_label", "stored_label", "proposed_label", "mode", "note", "labelled_at"].join(",")];
   for (const s of DATA) for (const it of s.items) {
     const r = db[s.id + "::" + it.key]; if (!r) continue;
     for (const [f] of it.fields) if (r.labels[f] !== undefined)
-      lines.push([who, s.id, it.key, f, r.labels[f], it.stored[f] ?? "", r.note || "", r.ts || ""].map(csvCell).join(","));
+      lines.push([who, s.id, it.key, f, r.labels[f], it.stored[f] ?? "", (it.proposed.labels || {})[f] ?? "", r.mode || "blind", r.note || "", r.ts || ""].map(csvCell).join(","));
   }
   const blob = new Blob(["﻿" + lines.join("\r\n") + "\r\n"], { type: "text/csv" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
@@ -206,6 +224,7 @@ $("importfile").onchange = async (e) => {
     if (r.length < head.length) continue;
     const k = r[ix("sheet")] + "::" + r[ix("item_key")]; const e2 = db[k] || (db[k] = { labels: {}, note: "" });
     e2.labels[r[ix("field")]] = r[ix("own_label")]; e2.note = r[ix("note")]; e2.ts = r[ix("labelled_at")];
+    if (ix("mode") >= 0) e2.mode = r[ix("mode")] === "blind" ? undefined : r[ix("mode")];
   }
   save(db); render();
 };

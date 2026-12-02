@@ -8,6 +8,9 @@ Run from the repository root with one or more CSVs exported by labeller.html
 For each labeller, sheet and field it reports how many items were labelled,
 how many the labeller would overturn, and the overturn share with a Wilson 95%
 interval. "Unsure" labels are counted separately and left out of the share.
+For labels given with Claude Fable 5.2's proposal on screen (mode
+"proposal_shown") it also reports how many the labeller changed from the
+proposal.
 Results are printed and written to artifacts/spotcheck/spotcheck_results.json.
 """
 
@@ -31,11 +34,17 @@ def wilson(k, n, z=1.96):
 
 
 def main(paths):
-    cells = collections.defaultdict(lambda: {"n": 0, "overturn": 0, "unsure": 0})
+    cells = collections.defaultdict(
+        lambda: {"n": 0, "overturn": 0, "unsure": 0, "proposed": 0, "changed": 0}
+    )
     for path in paths:
         with open(path, encoding="utf-8-sig", newline="") as stream:
             for row in csv.DictReader(stream):
                 key = (row["labeller"], row["sheet"], row["field"])
+                proposed = row.get("proposed_label", "")
+                if row.get("mode") == "proposal_shown" and proposed != "":
+                    cells[key]["proposed"] += 1
+                    cells[key]["changed"] += int(row["own_label"] != proposed)
                 if row["own_label"] == "?":
                     cells[key]["unsure"] += 1
                     continue
@@ -56,6 +65,12 @@ def main(paths):
                 "overturn_share": None if share is None else round(share, 4),
                 "wilson95": wilson(c["overturn"], c["n"]),
                 "unsure": c["unsure"],
+                "labelled_with_proposal": c["proposed"],
+                "changed_from_proposal": c["changed"],
+                "changed_share": round(c["changed"] / c["proposed"], 4)
+                if c["proposed"]
+                else None,
+                "changed_wilson95": wilson(c["changed"], c["proposed"]),
             }
         )
         rate = "-" if share is None else f"{share:.3f}"

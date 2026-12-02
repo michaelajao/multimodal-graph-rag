@@ -1401,3 +1401,19 @@ Private builds must put the scratch folder first on `TEXINPUTS` (`.;<Graph_Rag>;
 `docs/Graph_Rag` and shows a new label as undefined.
 
 **Not run (balance $7.78 on 2026-11-24):** Qwen on the figure sets, +both and shuffled, repeats.
+
+**HotpotQA F1 and the author check (2026-12-02, laptop, no calls).**
+
+- `token_f1` now follows the official HotpotQA scorer: when either normalised side is "yes", "no" or
+  "noanswer", F1 is 1 for an exact match and 0 otherwise. Only the comparison set has bare yes/no
+  references (34 of 100; one in the full SPIQA pool, none in the reported SPIQA sets). On the
+  50-answer spot-check samples the bridge F1 is unchanged and 11 of 50 comparison answers change
+  (mean 0.146 to 0.116). The traces are only on the desktop, so `rag pooled-analysis` on the comparison
+  set and the comparison F1 numbers in the paper still have to be redone there.
+- The author check is now model-proposed: the labeller shows Claude Fable 5.2's blind audit labels as
+  proposals, an author confirms or changes each, and the stored label is shown only after answering.
+  The export records `proposed_label` and `mode`; `score_labels.py` reports the share changed from the
+  proposal as well as the overturn share. The manuscript (Overleaf) says this in the author-supervision
+  section, a new `tab:deviations` row and the AI declaration, in red until the shares are filled.
+- The spot-check crops were re-fetched on the laptop: SPIQA from the test-A images zip, PubLayNet re-cut
+  from shard 0 of small-publaynet-wds with the ingest crop rule.

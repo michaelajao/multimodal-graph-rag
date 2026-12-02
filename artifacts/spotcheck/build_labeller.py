@@ -210,6 +210,50 @@ SHEETS = [
     ["reviewed_questions", "Model-reviewed questions", review_items()],
 ]
 
+
+def fable_proposals():
+    """Claude Fable 5.2's blind labels, keyed like the items, shown as proposals."""
+    out = {}
+
+    def add(key, labels, reason):
+        out[key] = {"labels": labels, "reason": reason}
+
+    for name in (
+        "judge_hotpotqa.csv",
+        "judge_spiqa_pixels.csv",
+        "judge_captions_publaynet.csv",
+    ):
+        for r in read(f"fable/labels/{name}"):
+            add(
+                f"{r['set']}|{r['row']}",
+                {"correct": r["fable_verdict"]},
+                r["fable_reason"],
+            )
+    for r in read("fable/labels/graph_triples.csv"):
+        fields = ("entailment", "canonical", "relation_specific", "provenance")
+        add(
+            f"{r['corpus']}|{r['row']}",
+            {f: r[f"fable_{f}"] for f in fields},
+            r["fable_reason"],
+        )
+    for r in read("fable/labels/leakage.csv"):
+        add(
+            f"{r['set']}|{r['question_id']}",
+            {"real_leakage": r["fable_real_leakage"]},
+            r["fable_reason"],
+        )
+    for r in read("fable/labels/reviewed_questions.csv"):
+        fields = ("answerable", "unique", "well_formed", "leakage")
+        labels = {f: r[f"fable_{f}"] for f in fields if r[f"fable_{f}"] != ""}
+        add(f"{r['set']}|{r['question_id']}", labels, r["fable_reason"])
+    return out
+
+
+PROPOSALS = fable_proposals()
+for _, _, sheet_items in SHEETS:
+    for item in sheet_items:
+        item["proposed"] = PROPOSALS[item["key"]]
+
 data = json.dumps(
     [{"id": i, "name": n, "items": items} for i, n, items in SHEETS], ensure_ascii=False
 ).replace("</", "<\\/")
