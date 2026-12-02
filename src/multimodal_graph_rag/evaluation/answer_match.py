@@ -25,6 +25,7 @@ from collections import Counter
 
 ARTICLES = re.compile(r"\b(a|an|the)\b")
 PUNCTUATION = str.maketrans("", "", string.punctuation)
+YES_NO = frozenset({"yes", "no", "noanswer"})
 
 
 def normalise_answer(text: str) -> str:
@@ -46,9 +47,18 @@ def token_f1(prediction: str, reference: str) -> float:
     """Token-overlap F1 between prediction and reference.
 
     Two empty answers count as a perfect match, and an empty answer against a
-    non-empty one counts as zero, matching the extractive QA convention.
+    non-empty one counts as zero, matching the extractive QA convention. As in
+    the official HotpotQA scorer, when either normalised side is "yes", "no" or
+    "noanswer" the score is 1 only for an exact match and 0 otherwise, so
+    "Yes, X is older" earns no partial credit against "yes".
     """
-    predicted, expected = answer_tokens(prediction), answer_tokens(reference)
+    normal_prediction = normalise_answer(prediction)
+    normal_reference = normalise_answer(reference)
+    if (
+        normal_prediction in YES_NO or normal_reference in YES_NO
+    ) and normal_prediction != normal_reference:
+        return 0.0
+    predicted, expected = normal_prediction.split(), normal_reference.split()
     if not predicted or not expected:
         return float(predicted == expected)
     shared = Counter(predicted) & Counter(expected)

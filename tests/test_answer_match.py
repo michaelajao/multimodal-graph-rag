@@ -32,6 +32,13 @@ def test_token_f1_of_disjoint_answers_is_zero():
     assert token_f1("yes", "no") == 0.0
 
 
+def test_token_f1_gives_no_partial_credit_on_yes_no_answers():
+    assert token_f1("Yes, Terry Richardson is older.", "yes") == 0.0
+    assert token_f1("No.", "no") == 1.0
+    assert token_f1("yes", "Yes, it does") == 0.0
+    assert token_f1("noanswer", "Terry Richardson") == 0.0
+
+
 def test_empty_answers_match_only_each_other():
     assert token_f1("", "") == 1.0
     assert token_f1("", "yes") == 0.0
