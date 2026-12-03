@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "name": "revision-hotpotqa-bridge-ppr",
+  "corpus": "hotpotqa",
+  "corpus_dir": "hotpotqa_corpus",
+  "question_set": "data/questions/questions_hotpotqa_bridge.json",
+  "systems": ["+PPR"],
+  "generators": ["llama4-scout", "gpt-6-luna", "gemma-4-31b", "gemini-3.8-flash", "qwen3.8-max"],
+  "pricing_snapshot": "configs/pricing_2026-10-20.json",
+  "retrieval_method": "dense-plus-graph-expansion",
+  "candidate_budget": 5,
+  "graph_version": "legacy-v1",
+  "visual_retriever": "clip-vit-b32",
+  "judge": "deepseek-v4-pro",
+  "vision_judge": "gpt-6.1-sol",
+  "prompt_version": "evidence-attribution-v2",
+  "seed": 20260903,
+  "repetition": 1,
+  "bridge_hops": 2,
+  "vision_mode": "pixels",
+  "controls": ["normal"],
+  "judge_faithfulness": false,
+  "metadata": {
+    "research_questions": ["RQ1"],
+    "minimum_questions": 100,
+    "bootstrap_iterations": 10000,
+    "multiplicity_correction": "holm",
+    "status": "arm implemented; not yet run",
+    "note": "personalised PageRank over the shared graph on the original 100 bridge questions. Only +PPR runs here; dense top-5 and +KGret come from the stored traces, joined with scripts/pooled_extension.py."
+  }
+}

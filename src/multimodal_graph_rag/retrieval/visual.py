@@ -145,17 +145,44 @@ class ClipImageIndex:
         faiss.normalize_L2(self.vectors)
         self.index = faiss.IndexFlatIP(self.vectors.shape[1])
         self.index.add(self.vectors)
+        self._prefix_positions: dict[str, np.ndarray] = {}
 
     @property
     def size(self) -> int:
         return len(self.names)
 
-    def retrieve(self, query: str, k: int) -> list[ImageHit]:
+    def query_vector(self, query: str) -> np.ndarray:
+        """The normalised CLIP embedding of a question, as a row."""
+        vector = self.encoder.encode_text(query).reshape(1, -1)
+        faiss.normalize_L2(vector)
+        return vector
+
+    def positions_with_prefix(self, prefix: str) -> np.ndarray:
+        """Positions of the crops whose file name starts with ``prefix``."""
+        if prefix not in self._prefix_positions:
+            self._prefix_positions[prefix] = np.array(
+                [i for i, name in enumerate(self.names) if name.startswith(prefix)],
+                dtype=int,
+            )
+        return self._prefix_positions[prefix]
+
+    def retrieve(
+        self, query: str, k: int, name_prefix: str | None = None
+    ) -> list[ImageHit]:
+        """The top ``k`` crops, or the top ``k`` among those named ``name_prefix``*."""
         if k < 1:
             raise ConfigurationError("k must be at least 1")
-        query_vector = self.encoder.encode_text(query).reshape(1, -1)
-        faiss.normalize_L2(query_vector)
-        scores, indices = self.index.search(query_vector, min(k, self.size))
+        query_vector = self.query_vector(query)
+        if name_prefix is not None:
+            positions = self.positions_with_prefix(name_prefix)
+            if positions.size == 0:
+                raise MissingEvidenceError(f"no crop name starts with {name_prefix!r}")
+            similarity = self.vectors[positions] @ query_vector[0]
+            order = np.argsort(-similarity, kind="stable")[:k]
+            indices = [positions[order]]
+            scores = [similarity[order]]
+        else:
+            scores, indices = self.index.search(query_vector, min(k, self.size))
         hits = []
         for rank, (score, position) in enumerate(
             zip(scores[0], indices[0], strict=True), 1

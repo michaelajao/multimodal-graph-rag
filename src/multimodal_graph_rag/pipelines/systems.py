@@ -11,6 +11,8 @@ so any difference between runs traces to the generator alone.
     hybrid-rrf    dense and BM25 rankings fused by reciprocal rank, top-``k``
     +KG           dense top-3 passages plus graph facts restricted to them
     +KGret        dense top-3 plus graph-expanded passages (equal budget)
+    +PPR          dense top-3 plus the best personalised-PageRank documents
+                  over the same graph and question entities (equal budget)
     +lexical      dense top-3 plus chunks naming a question entity, no edges
     +random       dense top-3 plus random chunks from unretrieved sources
     +HippoRAG     a published graph retriever (HippoRAG 2) at the same budget,
@@ -52,6 +54,7 @@ from ..retrieval.baselines import (
 from ..retrieval.comparators import PrecomputedRetrievals
 from ..retrieval.graph import KnowledgeGraph
 from ..retrieval.graph_expansion import retrieve_with_bridge
+from ..retrieval.ppr import ranker_for, retrieve_with_ppr
 from ..retrieval.text import Passage, TextIndex
 from ..retrieval.visual import IMAGE_SUFFIXES, ClipImageIndex, ImageHit
 from ..schemas import EvidenceBundle, EvidenceItem, QuestionRecord
@@ -89,13 +92,21 @@ CLOSED_BOOK_SYSTEM_PROMPT = (
     "Answer the question from your own knowledge. "
     "If you do not know the answer, say you don't know."
 )
+# Appended to every system prompt when the run's prompt_version asks for a short
+# answer, so the default prompts above keep their text and the runs made with
+# them keep their identities.
+SHORT_PROMPT_VERSIONS = frozenset({"short-v1"})
+SHORT_ANSWER_INSTRUCTION = (
+    " Reply with only the shortest span that answers the question (a name, "
+    "number, date, or yes/no), with no explanation and no full sentence."
+)
 
 
 @dataclass(frozen=True)
 class RunContext:
     client: ModelClient
     model: str
-    text_index: TextIndex
+    text_index: TextIndex | None  # None only in a replay, which never retrieves
     candidate_budget: int
     graph: KnowledgeGraph | None = None
     comparator: PrecomputedRetrievals | None = None
@@ -109,6 +120,15 @@ class RunContext:
     images_caption: int = IMAGES_CAPTION
     images_pixels: int = IMAGES_PIXELS
     max_tokens: int = GENERATOR_MAX_TOKENS
+    retrieval_scope: str = "global"
+    prompt_version: str = "legacy-v1"
+
+    def system_prompt(self, base: str) -> str:
+        """The system prompt this run sends: ``base``, plus the short-answer
+        instruction when the run's prompt_version asks for one."""
+        if self.prompt_version in SHORT_PROMPT_VERSIONS:
+            return base + SHORT_ANSWER_INSTRUCTION
+        return base
 
     @property
     def bridge_slots(self) -> int:
@@ -245,7 +265,7 @@ def _generate(
 ) -> GenResult:
     return ctx.client.call(
         ctx.model,
-        system=system_prompt,
+        system=ctx.system_prompt(system_prompt),
         user=user,
         images=images,
         max_tokens=ctx.max_tokens,
@@ -276,8 +296,22 @@ def answer_from_passages(
     )
 
 
+def paper_scope(ctx: RunContext, question: QuestionRecord) -> str | None:
+    """The question's own paper when retrieval is restricted to it, else None."""
+    if ctx.retrieval_scope != "paper":
+        return None
+    paper = question.metadata.get("paper_id")
+    if not paper:
+        raise ConfigurationError(
+            f"question {question.id} has no paper_id for a paper-scoped retrieval"
+        )
+    return str(paper)
+
+
 def _dense(ctx: RunContext, question: QuestionRecord, k: int) -> tuple[Passage, ...]:
-    return tuple(ctx.text_index.retrieve(question.question, ctx.client, k))
+    paper = paper_scope(ctx, question)
+    sources = None if paper is None else (f"{paper}.txt",)
+    return tuple(ctx.text_index.retrieve(question.question, ctx.client, k, sources))
 
 
 def _with_images(
@@ -320,7 +354,9 @@ def _select_images(
     ctx: RunContext, question: QuestionRecord, use_pixels: bool, system: str
 ) -> tuple[tuple[ImageHit, ...], tuple[ImageHit, ...], tuple[Path, ...]]:
     index, image_dir = ctx.require_images(system)
-    scored = tuple(index.retrieve(question.question, ctx.images_retrieve))
+    paper = paper_scope(ctx, question)
+    prefix = None if paper is None else f"{paper}-"
+    scored = tuple(index.retrieve(question.question, ctx.images_retrieve, prefix))
     return _deliver(ctx, scored, image_dir, use_pixels, system, ctx.images_caption)
 
 
@@ -409,6 +445,23 @@ def retrieve_kgret(question: QuestionRecord, ctx: RunContext) -> Retrieved:
     )
 
 
+def retrieve_ppr(question: QuestionRecord, ctx: RunContext) -> Retrieved:
+    retrieval = retrieve_with_ppr(
+        question.question,
+        ctx.text_index,
+        ranker_for(ctx.require_graph("+PPR")),
+        ctx.client,
+        k=ctx.bridge_base_k,
+        n_added=ctx.bridge_slots,
+    )
+    return Retrieved(
+        retrieval.base,
+        retrieval.added,
+        added_reason="ppr-selected",
+        metadata={"ppr_documents": [name for name, _ in retrieval.documents]},
+    )
+
+
 def retrieve_lexical(question: QuestionRecord, ctx: RunContext) -> Retrieved:
     retrieval = lexical_entity_expansion(
         ctx.text_index,
@@ -448,6 +501,7 @@ PASSAGE_RETRIEVERS: dict[str, Callable[[QuestionRecord, RunContext], Retrieved]]
     "bm25": retrieve_bm25,
     "hybrid-rrf": retrieve_hybrid,
     "+KGret": retrieve_kgret,
+    "+PPR": retrieve_ppr,
     "+lexical": retrieve_lexical,
     "+random": retrieve_random,
     "+HippoRAG": retrieve_hipporag,
@@ -528,6 +582,12 @@ def run_kgret(
     question: QuestionRecord, ctx: RunContext, use_pixels: bool
 ) -> SystemOutput:
     return _answer(ctx, question, retrieve_kgret(question, ctx))
+
+
+def run_ppr(
+    question: QuestionRecord, ctx: RunContext, use_pixels: bool
+) -> SystemOutput:
+    return _answer(ctx, question, retrieve_ppr(question, ctx))
 
 
 def run_lexical(
@@ -742,6 +802,7 @@ SYSTEMS: dict[str, SystemRunner] = {
     "hybrid-rrf": run_hybrid,
     "+KG": run_kg,
     "+KGret": run_kgret,
+    "+PPR": run_ppr,
     "+lexical": run_lexical,
     "+random": run_random,
     "+HippoRAG": run_hipporag,
@@ -753,7 +814,7 @@ SYSTEMS: dict[str, SystemRunner] = {
     EvidenceControl.PARTIAL_GOLD.system_name: run_partial_gold,
     EvidenceControl.ORACLE_IMAGE.system_name: run_oracle_image,
 }
-GRAPH_SYSTEMS = frozenset({"+KG", "+KGret", "+lexical", "+both"})
+GRAPH_SYSTEMS = frozenset({"+KG", "+KGret", "+PPR", "+lexical", "+both"})
 LEXICON_SYSTEMS = frozenset({"bm25", "hybrid-rrf"})
 COMPARATOR_SYSTEMS = frozenset({"+HippoRAG"})
 IMAGE_SYSTEMS = frozenset(

@@ -14,6 +14,8 @@ from .errors import ConfigurationError
 from .schemas import content_hash
 
 VISION_MODES = ("pixels", "captions")
+# "paper" restricts SPIQA text and image retrieval to the question's own paper.
+RETRIEVAL_SCOPES = ("global", "paper")
 EVIDENCE_CONTROLS = (
     "normal",
     "closed-book",
@@ -51,6 +53,7 @@ class ExperimentConfig:
     budget_usd: float | None = None
     comparator_retrievals: str | None = None
     judge_faithfulness: bool = True
+    retrieval_scope: str = "global"
     metadata: Mapping[str, Any] = field(default_factory=dict)
     schema_version: int = 1
 
@@ -63,6 +66,10 @@ class ExperimentConfig:
             raise ConfigurationError("systems and generators must be non-empty")
         if self.vision_mode not in VISION_MODES:
             raise ConfigurationError(f"vision_mode must be one of {VISION_MODES}")
+        if self.retrieval_scope not in RETRIEVAL_SCOPES:
+            raise ConfigurationError(
+                f"retrieval_scope must be one of {RETRIEVAL_SCOPES}"
+            )
         if self.bridge_hops not in (1, 2):
             raise ConfigurationError("bridge_hops must be 1 or 2")
         unknown = [
@@ -85,6 +92,8 @@ class ExperimentConfig:
         # Left out at the default, so the runs made before keep their identities.
         if self.judge_faithfulness:
             del identity["judge_faithfulness"]
+        if self.retrieval_scope == "global":
+            del identity["retrieval_scope"]
         return content_hash(identity)
 
     def to_dict(self) -> dict[str, Any]:

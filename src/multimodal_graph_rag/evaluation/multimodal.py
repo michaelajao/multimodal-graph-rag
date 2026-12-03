@@ -13,6 +13,10 @@ same questions.
 ``metrics["complete"]`` counts the gold crop among the five crops CLIP scored,
 but the pixel arm sends only the top crop and the caption arm the top three, so
 what a generator received is read from the evidence items instead.
+
+Questions of one paper share its text and figures, so they are not independent.
+Giving the outcomes a group label per question (:func:`with_papers`) makes every
+interval and test resample whole papers instead of single questions.
 """
 
 from __future__ import annotations
@@ -29,7 +33,12 @@ from ..errors import ConfigurationError
 from ..schemas import QuestionRecord
 from .pooled import CONTROL_PREFIX, Outcomes, compare
 from .posthoc import JudgementStore, gold_received, judgements_path, load_trace
-from .statistics import holm_adjust
+from .statistics import (
+    cluster_bootstrap_delta,
+    cluster_labels,
+    cluster_weights,
+    holm_adjust,
+)
 
 BASELINE = "baseline"
 PIXELS = "+multimodal"
@@ -86,6 +95,30 @@ def merge_caption_arms(pixels: Outcomes, captions: Outcomes) -> Outcomes:
     return replace(pixels, values=values, strata=strata)
 
 
+def paper_of(question: QuestionRecord) -> str:
+    """The paper or document a question was written on.
+
+    SPIQA questions carry it in their metadata; PubLayNet questions name it in
+    the figure's file name, which starts with the PMC article id.
+    """
+    paper = question.metadata.get("paper_id")
+    if paper:
+        return str(paper)
+    gold = question.gold_sources[0]
+    if gold.startswith("PMC") and "_" in gold:
+        return gold.split("_", 1)[0]
+    raise ConfigurationError(f"question {question.id} names no paper")
+
+
+def with_papers(outcomes: Outcomes, questions: Sequence[QuestionRecord]) -> Outcomes:
+    """The same outcomes, resampled by paper in every interval and test."""
+    papers = {question.id: paper_of(question) for question in questions}
+    missing = [qid for qid in outcomes.questions if qid not in papers]
+    if missing:
+        raise ConfigurationError(f"{len(missing)} questions are not in the file")
+    return replace(outcomes, groups=tuple(papers[qid] for qid in outcomes.questions))
+
+
 def restrict(outcomes: Outcomes, keep: Iterable[str]) -> Outcomes:
     """The same outcomes over the questions in ``keep``."""
     kept = set(keep)
@@ -100,6 +133,9 @@ def restrict(outcomes: Outcomes, keep: Iterable[str]) -> Outcomes:
             for system, arrays in outcomes.values.items()
         },
         strata={system: array[rows] for system, array in outcomes.strata.items()},
+        groups=(
+            None if outcomes.groups is None else tuple(outcomes.groups[i] for i in rows)
+        ),
     )
 
 
@@ -131,15 +167,28 @@ def gain_difference(
     *,
     iterations: int = 10_000,
     seed: int = 20261022,
+    groups_first: Sequence[object] | None = None,
+    groups_second: Sequence[object] | None = None,
 ) -> dict[str, float]:
     """Compare two disjoint question sets' mean gains, first minus second.
 
     The interval resamples each set's questions separately; the p-value permutes
     the set labels, the exchange that no difference between the sets allows.
+
+    With a group label per question in each set, papers are resampled instead,
+    jointly across the two sets since a paper can hold questions of both. The
+    p-value is then the bootstrap one, twice the smaller tail on either side of
+    zero, because permuting labels would split papers.
     """
     a, b = np.asarray(first, float), np.asarray(second, float)
     if a.size == 0 or b.size == 0:
         raise ValueError("both question sets must be non-empty")
+    if (groups_first is None) != (groups_second is None):
+        raise ValueError("give group labels for both sets or for neither")
+    if groups_first is not None:
+        return _paper_gain_difference(
+            a, b, groups_first, groups_second, iterations=iterations, seed=seed
+        )
     rng = np.random.default_rng(seed)
     draws_a = a[rng.integers(0, a.size, size=(iterations, a.size))].mean(axis=1)
     draws_b = b[rng.integers(0, b.size, size=(iterations, b.size))].mean(axis=1)
@@ -158,32 +207,87 @@ def gain_difference(
     }
 
 
+def _paper_gain_difference(
+    a: np.ndarray,
+    b: np.ndarray,
+    groups_first: Sequence[object],
+    groups_second: Sequence[object],
+    *,
+    iterations: int,
+    seed: int,
+) -> dict[str, float]:
+    if len(groups_first) != a.size or len(groups_second) != b.size:
+        raise ValueError("one group label per question is required")
+    clusters, count = cluster_labels([*groups_first, *groups_second])
+    rng = np.random.default_rng(seed)
+    papers = cluster_weights(np.arange(count), count, iterations, rng)
+    first_weights, second_weights = (
+        papers[:, clusters[: a.size]],
+        papers[:, clusters[a.size :]],
+    )
+    first_total, second_total = first_weights.sum(axis=1), second_weights.sum(axis=1)
+    usable = (first_total > 0) & (second_total > 0)
+    draws = ((first_weights @ a)[usable] / first_total[usable]) - (
+        (second_weights @ b)[usable] / second_total[usable]
+    )
+    observed = float(a.mean() - b.mean())
+    tail = min(np.count_nonzero(draws <= 0), np.count_nonzero(draws >= 0))
+    return {
+        "delta": observed,
+        "lower": float(np.quantile(draws, 0.025)),
+        "upper": float(np.quantile(draws, 0.975)),
+        "p": float(min(1.0, 2 * (1 + tail) / (draws.size + 1))),
+    }
+
+
 def filtering_change(
     per_question: Sequence[float],
     kept: Sequence[bool],
     *,
     iterations: int = 10_000,
     seed: int = 20261022,
+    groups: Sequence[object] | None = None,
 ) -> dict[str, float]:
     """How the mean gain moves when a set is filtered down to ``kept``.
 
     The interval resamples the whole set, so the filtered set's size varies as it
     did in the sampling. The p-value compares the kept and removed questions.
+    With ``groups`` the resampling draws whole papers.
     """
     values, mask = np.asarray(per_question, float), np.asarray(kept, bool)
     if not mask.any() or mask.all():
         raise ValueError("the filter must keep some questions and remove some")
-    draws = np.random.default_rng(seed).integers(
-        0, values.size, size=(iterations, values.size)
-    )
-    sampled, sampled_mask = values[draws], mask[draws]
-    counts = sampled_mask.sum(axis=1)
-    usable = counts > 0
-    filtered = (sampled * sampled_mask).sum(axis=1)[usable] / counts[usable]
-    change = filtered - sampled.mean(axis=1)[usable]
-    test = gain_difference(
-        values[mask], values[~mask], iterations=iterations, seed=seed
-    )
+    if groups is None:
+        draws = np.random.default_rng(seed).integers(
+            0, values.size, size=(iterations, values.size)
+        )
+        sampled, sampled_mask = values[draws], mask[draws]
+        counts = sampled_mask.sum(axis=1)
+        usable = counts > 0
+        filtered = (sampled * sampled_mask).sum(axis=1)[usable] / counts[usable]
+        change = filtered - sampled.mean(axis=1)[usable]
+        test = gain_difference(
+            values[mask], values[~mask], iterations=iterations, seed=seed
+        )
+    else:
+        labels = np.asarray(list(groups), dtype=object)
+        clusters, count = cluster_labels(labels)
+        weights = cluster_weights(
+            clusters, count, iterations, np.random.default_rng(seed)
+        )
+        kept_weights = weights * mask
+        counts = kept_weights.sum(axis=1)
+        usable = counts > 0
+        filtered = (kept_weights @ values)[usable] / counts[usable]
+        change = filtered - ((weights @ values) / weights.sum(axis=1))[usable]
+        test = gain_difference(
+            values[mask],
+            values[~mask],
+            iterations=iterations,
+            seed=seed,
+            groups_first=labels[mask],
+            groups_second=labels[~mask],
+        )
     return {
         "delta": float(values[mask].mean() - values.mean()),
         "lower": float(np.quantile(change, 0.025)),
@@ -233,6 +337,103 @@ def by_gold_sent(outcomes: Outcomes, sent: np.ndarray) -> dict[str, dict[str, An
             for system, arrays in outcomes.values.items():
                 result[name][system] = float(arrays["acc"][mask].mean())
     return result
+
+
+def _interval(estimate: Any) -> dict[str, float]:
+    return {
+        "delta": estimate.delta,
+        "lower": estimate.lower,
+        "upper": estimate.upper,
+    }
+
+
+def _gain_interval(
+    outcomes: Outcomes, rows: np.ndarray, treatment: str, iterations: int, seed: int
+) -> dict[str, Any]:
+    """Treatment minus text-only accuracy on ``rows``, with paired intervals.
+
+    The question-clustered interval is always given; the paper-clustered one is
+    added when the outcomes carry papers.
+    """
+    arms = outcomes.values
+    base, other = arms[BASELINE]["acc"][rows], arms[treatment]["acc"][rows]
+    result: dict[str, Any] = {
+        "n": int(rows.size),
+        "baseline": float(base.mean()),
+        "treatment": float(other.mean()),
+        "wins": int(np.count_nonzero((other == 1) & (base == 0))),
+        "losses": int(np.count_nonzero((other == 0) & (base == 1))),
+        "question_clustered": _interval(
+            cluster_bootstrap_delta(base, other, iterations=iterations, seed=seed)
+        ),
+    }
+    if outcomes.groups is not None:
+        papers = [outcomes.groups[i] for i in rows]
+        result["papers"] = len(set(papers))
+        result["paper_clustered"] = _interval(
+            cluster_bootstrap_delta(
+                base, other, iterations=iterations, seed=seed, groups=papers
+            )
+        )
+    return result
+
+
+def gold_sent_gain(
+    outcomes: Outcomes,
+    sent: np.ndarray,
+    *,
+    treatment: str = PIXELS,
+    iterations: int = 10_000,
+    seed: int = 20261022,
+) -> dict[str, Any]:
+    """Treatment minus text-only gain where the top crop was gold, and elsewhere.
+
+    The gain is the paired difference in judge accuracy pooled over generators,
+    with a bootstrap interval resampling questions and, when the outcomes carry
+    papers, one resampling papers. The two groups are then compared. The split
+    follows retrieval, so it is descriptive: questions CLIP ranks well can differ
+    from the rest in other ways.
+    """
+    masks = {"gold_sent": np.asarray(sent, bool), "other_sent": ~np.asarray(sent, bool)}
+    report: dict[str, Any] = {"treatment": treatment}
+    per_question = gains(outcomes, treatment)
+    for name, mask in masks.items():
+        rows = np.flatnonzero(mask)
+        if rows.size == 0:
+            report[name] = {"n": 0}
+            continue
+        entry = _gain_interval(outcomes, rows, treatment, iterations, seed)
+        entry["per_generator"] = {
+            generator: float(
+                (
+                    outcomes.values[treatment]["acc"][rows, j]
+                    - outcomes.values[BASELINE]["acc"][rows, j]
+                ).mean()
+            )
+            for j, generator in enumerate(outcomes.generators)
+        }
+        report[name] = entry
+    if masks["gold_sent"].any() and masks["other_sent"].any():
+        gold, other = masks["gold_sent"], masks["other_sent"]
+        report["gold_minus_other"] = {
+            "question_clustered": gain_difference(
+                per_question[gold],
+                per_question[other],
+                iterations=iterations,
+                seed=seed,
+            ),
+        }
+        if outcomes.groups is not None:
+            labels = np.asarray(outcomes.groups, dtype=object)
+            report["gold_minus_other"]["paper_clustered"] = gain_difference(
+                per_question[gold],
+                per_question[other],
+                iterations=iterations,
+                seed=seed,
+                groups_first=labels[gold],
+                groups_second=labels[other],
+            )
+    return report
 
 
 def _column(outcomes: Outcomes, iterations: int, seed: int) -> dict[str, Any]:
@@ -296,13 +497,19 @@ def analyse(
         "captions_screened": dict(columns["screened"]["arms"][CAPTIONS]["difference"]),
         "pixels_publaynet": dict(columns["publaynet"]["arms"][PIXELS]["difference"]),
         "flagged_minus_screened": gain_difference(
-            gains(flagged), screened_gains, iterations=iterations, seed=seed
+            gains(flagged),
+            screened_gains,
+            iterations=iterations,
+            seed=seed,
+            groups_first=flagged.groups,
+            groups_second=screened.groups,
         ),
         "filtered_minus_screened": filtering_change(
             screened_gains,
             [q in set(without_both) for q in screened.questions],
             iterations=iterations,
             seed=seed,
+            groups=screened.groups,
         ),
     }
     names = list(tests)
@@ -310,7 +517,21 @@ def analyse(
         names, holm_adjust(tests[name]["p"] for name in names), strict=True
     ):
         tests[name]["p_holm"] = adjusted
+    clustered: dict[str, Any] = {}
+    if screened.groups is not None:
+        clustered = {
+            "cluster": "paper",
+            "papers": {
+                name: len(set(outcomes.groups or ()))
+                for name, outcomes in (
+                    ("flagged", flagged),
+                    ("screened", screened),
+                    ("publaynet", obscure),
+                )
+            },
+        }
     return {
+        **clustered,
         "columns": columns,
         "family": tests,
         "filtered_out": {
@@ -348,7 +569,10 @@ __all__ = [
     "gain_difference",
     "gains",
     "gold_sent",
+    "gold_sent_gain",
     "merge_caption_arms",
+    "paper_of",
     "restrict",
     "text_recoverable",
+    "with_papers",
 ]

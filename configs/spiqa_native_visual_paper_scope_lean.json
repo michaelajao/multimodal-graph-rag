@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "name": "revision-spiqa-native-human-visual-paper-scope-lean",
+  "corpus": "spiqa",
+  "corpus_dir": "spiqa_corpus",
+  "question_set": "data/questions/questions_spiqa_native_primary.json",
+  "systems": ["baseline", "+multimodal"],
+  "generators": ["llama4-scout", "gpt-6-luna", "gemma-4-31b", "gemini-3.8-flash"],
+  "pricing_snapshot": "configs/pricing_2026-10-20.json",
+  "retrieval_method": "dense-plus-clip",
+  "candidate_budget": 5,
+  "graph_version": "legacy-v1",
+  "visual_retriever": "clip-vit-b32",
+  "judge": "gpt-6.1-sol",
+  "vision_judge": "gpt-6.1-sol",
+  "prompt_version": "evidence-attribution-v2",
+  "seed": 20260903,
+  "repetition": 1,
+  "bridge_hops": 1,
+  "image_dir": "spiqa_images",
+  "vision_mode": "pixels",
+  "controls": ["normal"],
+  "judge_faithfulness": false,
+  "retrieval_scope": "paper",
+  "metadata": {
+    "research_questions": ["RQ3"],
+    "note": "The screened RQ3 contrast with retrieval restricted to each question's own paper: text-only and pixels, accuracy judged only, four generators. The closed-book arm does not retrieve, so its outcomes come from the global-scope traces; the oracle-image arm is not rerun."
+  }
+}

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -87,6 +87,9 @@ class TextIndex:
         self.vectors = normalise_rows(vectors)
         self.index = faiss.IndexFlatIP(self.vectors.shape[1])
         self.index.add(self.vectors)
+        self._source_positions: dict[str, list[int]] = {}
+        for position, source in enumerate(self.sources):
+            self._source_positions.setdefault(source, []).append(position)
 
     @property
     def size(self) -> int:
@@ -97,12 +100,30 @@ class TextIndex:
         return set(self.sources)
 
     def search_positions(
-        self, query_vector: np.ndarray, k: int
+        self,
+        query_vector: np.ndarray,
+        k: int,
+        sources: Collection[str] | None = None,
     ) -> list[tuple[int, float]]:
-        """Chunk positions and similarities of the top ``k`` chunks, best first."""
+        """Chunk positions and similarities of the top ``k`` chunks, best first.
+
+        ``sources`` limits the search to the chunks of those documents.
+        """
         if k < 1:
             raise ConfigurationError("k must be at least 1")
         query = normalise_rows(np.asarray(query_vector).reshape(1, -1))
+        if sources is not None:
+            positions = np.array(
+                sorted(
+                    p for s in set(sources) for p in self._source_positions.get(s, ())
+                ),
+                dtype=int,
+            )
+            if positions.size == 0:
+                raise ConfigurationError(f"no chunks belong to {sorted(sources)}")
+            similarity = self.vectors[positions] @ query[0]
+            order = np.argsort(-similarity, kind="stable")[:k]
+            return [(int(positions[i]), float(similarity[i])) for i in order]
         scores, indices = self.index.search(query, min(k, self.size))
         return [
             (int(position), float(score))
@@ -118,17 +139,28 @@ class TextIndex:
             rank=rank,
         )
 
-    def search_vector(self, query_vector: np.ndarray, k: int) -> list[Passage]:
+    def search_vector(
+        self,
+        query_vector: np.ndarray,
+        k: int,
+        sources: Collection[str] | None = None,
+    ) -> list[Passage]:
         return [
             self.passage_at(position, score, rank)
             for rank, (position, score) in enumerate(
-                self.search_positions(query_vector, k), 1
+                self.search_positions(query_vector, k, sources), 1
             )
         ]
 
-    def retrieve(self, query: str, client: ModelClient, k: int) -> list[Passage]:
+    def retrieve(
+        self,
+        query: str,
+        client: ModelClient,
+        k: int,
+        sources: Collection[str] | None = None,
+    ) -> list[Passage]:
         embedded = client.embed([query], model=self.metadata.embedding_model)
-        return self.search_vector(embedded.vectors[0], k)
+        return self.search_vector(embedded.vectors[0], k, sources)
 
     def document_texts(self) -> dict[str, str]:
         """Reassembled document text per source, for lexical controls."""

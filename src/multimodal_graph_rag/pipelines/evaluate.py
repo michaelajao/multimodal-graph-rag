@@ -80,6 +80,10 @@ ANSWER_PASSES = frozenset(
     {"second-accuracy", "second-faithfulness", "adjudicate", "stability"}
 )
 REGENERATION_BACKUP = "pre_regeneration"
+# Arms whose retrieval does not honour a paper-scoped run.
+PAPER_SCOPE_UNSUPPORTED = frozenset(
+    {"bm25", "hybrid-rrf", "+KGret", "+PPR", "+lexical", "+random", "+HippoRAG"}
+)
 
 QUALITY_METRICS = (
     "recall",
@@ -154,6 +158,8 @@ class EvaluationSettings:
     budget_usd: float | None = None
     comparator_file: Path | None = None
     judge_faithfulness: bool = True
+    prompt_version: str = "legacy-v1"
+    retrieval_scope: str = "global"
     extra_identity: dict[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -170,6 +176,13 @@ class EvaluationSettings:
         if self.budget_usd is not None and self.budget_usd <= 0:
             raise ConfigurationError("budget_usd must be positive when set")
         resolve_systems(self.systems)
+        if self.retrieval_scope not in ("global", "paper"):
+            raise ConfigurationError("retrieval_scope must be 'global' or 'paper'")
+        unscoped = PAPER_SCOPE_UNSUPPORTED & set(self.systems)
+        if self.retrieval_scope == "paper" and unscoped:
+            raise ConfigurationError(
+                f"{sorted(unscoped)} do not support retrieval_scope 'paper'"
+            )
 
     @classmethod
     def from_config(
@@ -211,6 +224,8 @@ class EvaluationSettings:
                 else None
             ),
             judge_faithfulness=config.judge_faithfulness,
+            retrieval_scope=config.retrieval_scope,
+            prompt_version=config.prompt_version,
             extra_identity={
                 "graph_version": config.graph_version,
                 "prompt_version": config.prompt_version,
@@ -418,6 +433,7 @@ def _identity_hash(
     *,
     max_tokens: int,
     regenerated_from: int | None = None,
+    replayed_from: str | None = None,
 ) -> str:
     identity: dict[str, object] = {
         "experiment": settings.experiment,
@@ -447,8 +463,12 @@ def _identity_hash(
         identity["generator_max_tokens"] = max_tokens
     if regenerated_from is not None:
         identity["regenerated_from_max_tokens"] = regenerated_from
+    if replayed_from is not None:
+        identity["replayed_from"] = replayed_from
     if not settings.judge_faithfulness:
         identity["judge_faithfulness"] = False
+    if settings.retrieval_scope != "global":
+        identity["retrieval_scope"] = settings.retrieval_scope
     return content_hash(identity)
 
 
@@ -678,12 +698,60 @@ def _regenerate(
     print(f"Regenerate: {len(redone)} answers replaced; originals in {backup}")
 
 
+def replay_sources(
+    trace_path: Path, systems: Sequence[str], questions: Sequence[QuestionRecord]
+) -> dict[tuple[str, str], Mapping[str, Any]]:
+    """The stored records a replay generates from, by (question id, system).
+
+    Arms that sent images cannot be replayed, and every question of the run
+    needs a stored record for every system, so a replay is never partial.
+    """
+    images = sorted(set(systems) & IMAGE_SYSTEMS)
+    if images:
+        raise ConfigurationError(f"{images} sent images and cannot be replayed")
+    records = {
+        (record["question_id"], record["system"]): record
+        for record in load_trace(trace_path)
+    }
+    missing = [
+        (question.id, name)
+        for question in questions
+        for name in systems
+        if (question.id, name) not in records
+    ]
+    if missing:
+        raise ConfigurationError(
+            f"{trace_path.name} has no stored record for {len(missing)} "
+            f"question-system pairs (first: {missing[0]}); pass --limit to "
+            "replay only the questions it covers"
+        )
+    return records
+
+
+def _replayed(
+    record: Mapping[str, Any],
+    question: QuestionRecord,
+    context: RunContext,
+    settings: EvaluationSettings,
+) -> SystemOutput:
+    """Generate again from one stored record, checking the evidence is unchanged."""
+    output = replay(record["system"], question, context, record["evidence"])
+    bundle = output.evidence_bundle(settings.candidate_budget).to_dict()
+    if json.loads(canonical_json(bundle)) != record["evidence"]:
+        raise ConfigurationError(
+            f"the replayed evidence of {(record['question_id'], record['system'])} "
+            "differs from the trace"
+        )
+    return output
+
+
 def run_evaluation(
     settings: EvaluationSettings,
     client: ModelClient,
     *,
     resume_trace: Path | None = None,
     regenerate_capped: bool = False,
+    replay_from: Path | None = None,
 ) -> RunOutputs:
     """Run or resume one generator's evaluation.
 
@@ -691,8 +759,15 @@ def run_evaluation(
     instead: every answer that reached the legacy generator cap is generated
     again from its stored evidence at the current cap (see :func:`_regenerate`)
     and the outputs are rebuilt from the amended trace.
+
+    With ``replay_from`` no retrieval runs: every record of that trace, for the
+    configured systems, is generated again from its stored evidence under this
+    settings' generator and prompt, and written to a new trace of its own; the
+    source is only read. ``resume_trace`` then names that new trace.
     """
     max_tokens = GENERATOR_MAX_TOKENS
+    if replay_from is not None and regenerate_capped:
+        raise ConfigurationError("replay and regenerate-capped are separate passes")
     if regenerate_capped and resume_trace is None:
         raise ConfigurationError("regeneration amends a finished run; pass its trace")
     if regenerate_capped and max_tokens <= LEGACY_GENERATOR_MAX_TOKENS:
@@ -718,9 +793,15 @@ def run_evaluation(
         question_sha,
         max_tokens=max_tokens,
         regenerated_from=LEGACY_GENERATOR_MAX_TOKENS if regenerate_capped else None,
+        replayed_from=None if replay_from is None else Path(replay_from).name,
+    )
+    stored = (
+        None
+        if replay_from is None
+        else replay_sources(Path(replay_from), systems, questions)
     )
 
-    print(f"\nEvaluation - {settings.question_set_name} ({len(questions)} questions)")
+    print(f"\nEvaluation -{settings.question_set_name} ({len(questions)} questions)")
     print(f"Generator : {settings.model} ({spec.vendor}, {spec.access})")
     if spec.access == "diagnostic":
         print("            DIAGNOSTIC RUN - excluded from the reported comparison")
@@ -729,12 +810,16 @@ def run_evaluation(
     print(f"Corpus    : {settings.corpus_dir}")
     print(f"Identity  : {config_hash[:16]}")
 
-    text_index = TextIndex.build(
-        settings.corpus_dir, client, cache_dir=settings.cache_dir
-    )
-    _guard_corpus(questions, text_index, settings.corpus_dir)
+    # A replay builds no retrieval components and embeds nothing.
+    retrieving = set(systems) if stored is None else set()
+    text_index = None
+    if stored is None:
+        text_index = TextIndex.build(
+            settings.corpus_dir, client, cache_dir=settings.cache_dir
+        )
+        _guard_corpus(questions, text_index, settings.corpus_dir)
     graph = None
-    if GRAPH_SYSTEMS & set(systems):
+    if GRAPH_SYSTEMS & retrieving:
         graph = load_graph(
             settings.corpus_dir,
             default_cache_path(settings.corpus_dir, settings.graph_cache_dir),
@@ -742,12 +827,12 @@ def run_evaluation(
         )
         stats = graph.statistics()
         print(f"Graph     : {stats.node_count} nodes, {stats.edge_count} edges")
-    lexicon = chunk_lexicon(text_index) if LEXICON_SYSTEMS & set(systems) else None
+    lexicon = chunk_lexicon(text_index) if LEXICON_SYSTEMS & retrieving else None
     comparator = None
-    if COMPARATOR_SYSTEMS & set(systems):
+    if COMPARATOR_SYSTEMS & retrieving:
         if settings.comparator_file is None:
             raise ConfigurationError(
-                f"{sorted(COMPARATOR_SYSTEMS & set(systems))} need comparator "
+                f"{sorted(COMPARATOR_SYSTEMS & retrieving)} need comparator "
                 "retrievals; set comparator_retrievals in the config"
             )
         comparator = PrecomputedRetrievals.load(
@@ -758,7 +843,7 @@ def run_evaluation(
             f"({len(comparator.retrievals)} questions)"
         )
     image_index = None
-    if IMAGE_SYSTEMS & set(systems):
+    if IMAGE_SYSTEMS & retrieving:
         if settings.image_dir is None:
             raise ConfigurationError("image systems require image_dir")
         image_index = ClipImageIndex.build(
@@ -779,7 +864,9 @@ def run_evaluation(
         bridge_base_k=settings.bridge_base_k,
         bridge_hops=settings.bridge_hops,
         seed=settings.seed,
+        retrieval_scope=settings.retrieval_scope,
         max_tokens=max_tokens,
+        prompt_version=settings.prompt_version,
     )
     if regenerate_capped:
         _regenerate(
@@ -829,7 +916,13 @@ def run_evaluation(
             use_pixels = settings.vision_mode == "pixels" and question.is_visual
             row: dict[str, object] = _question_row(question, settings.model)
             for name in systems:
-                output = SYSTEMS[name](question, context, use_pixels)
+                output = (
+                    SYSTEMS[name](question, context, use_pixels)
+                    if stored is None
+                    else _replayed(
+                        stored[(question.id, name)], question, context, settings
+                    )
+                )
                 scored = _scored(
                     output,
                     question,

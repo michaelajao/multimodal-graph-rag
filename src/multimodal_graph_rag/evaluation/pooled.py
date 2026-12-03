@@ -47,6 +47,9 @@ class Outcomes:
     generators: tuple[str, ...]
     values: Mapping[str, Mapping[str, np.ndarray]]
     strata: Mapping[str, np.ndarray]
+    # One label per question when intervals and tests should resample groups of
+    # questions (the paper each was written on) instead of single questions.
+    groups: tuple[str, ...] | None = None
 
     @property
     def systems(self) -> list[str]:
@@ -167,6 +170,8 @@ def compare(
     """Every system against ``reference``, pooled over generators."""
     if reference not in outcomes.values:
         raise ConfigurationError(f"reference system {reference!r} is not in the traces")
+    if outcomes.groups is not None and splits:
+        raise ConfigurationError("access and use splits resample single questions")
     for treatment, base in splits:
         for system in (treatment, base):
             if system not in outcomes.values:
@@ -195,7 +200,11 @@ def compare(
             base = outcomes.values[reference]
             for measure in MEASURES:
                 estimate = cluster_bootstrap_delta(
-                    base[measure], arrays[measure], iterations=iterations, seed=seed
+                    base[measure],
+                    arrays[measure],
+                    iterations=iterations,
+                    seed=seed,
+                    groups=outcomes.groups,
                 )
                 difference: dict[str, Any] = {
                     "delta": estimate.delta,
@@ -213,6 +222,7 @@ def compare(
                         (arrays[measure] - base[measure]).mean(axis=1),
                         iterations=iterations,
                         seed=seed,
+                        groups=outcomes.groups,
                     )
                     if not system.startswith(CONTROL_PREFIX):
                         tested[measure].append((system, difference["p"]))

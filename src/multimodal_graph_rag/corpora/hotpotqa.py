@@ -60,25 +60,19 @@ def norm_title(title: str) -> str:
     return unicodedata.normalize("NFC", title).strip()
 
 
-def ingest(
-    *,
-    corpus_dir: str | Path,
-    questions_dir: str | Path,
-    pool: int = 300,
-    evaluate: int = 100,
-    seed: int = DEFAULT_SEED,
-    clean: bool = False,
-    smoke: bool = False,
-) -> IngestReport:
-    corpus = Path(corpus_dir)
-    questions_out = Path(questions_dir)
-    pool_n = 5 if smoke else pool
-    eval_n = 4 if smoke else evaluate
-    if clean and corpus.exists():
-        shutil.rmtree(corpus)
-    if not smoke:
-        corpus.mkdir(parents=True, exist_ok=True)
+@dataclass(frozen=True)
+class Pool:
+    """Paragraphs and typed question candidates of the first ``seen`` questions."""
 
+    paragraphs: dict[str, str]
+    candidates: dict[str, list[QuestionRecord]]
+    seen: int
+    empty: int
+    dropped: int
+
+
+def collect_pool(pool_n: int) -> Pool:
+    """Read the first ``pool_n`` validation questions, in dataset order."""
     dataset = load_dataset(HF_DATASET, HF_CONFIG, split="validation", streaming=True)
     paragraphs: dict[str, str] = {}
     candidates: dict[str, list[QuestionRecord]] = {t: [] for t in QUESTION_TYPES}
@@ -120,13 +114,52 @@ def ingest(
                 metadata={"level": row.get("level", "unknown")},
             )
         )
+    return Pool(paragraphs, candidates, seen, empty, dropped)
 
+
+def shuffled_selection(
+    candidates: dict[str, list[QuestionRecord]], seed: int
+) -> dict[str, list[QuestionRecord]]:
+    """Each type's candidates in the seeded order ingest draws its sets from.
+
+    One generator is shuffled once per type, bridge first, so the order of a
+    type depends on the seed and on the types before it.
+    """
     rng = random.Random(seed)
-    selected: dict[str, list[QuestionRecord]] = {}
+    shuffled: dict[str, list[QuestionRecord]] = {}
     for qtype in QUESTION_TYPES:
         items = list(candidates[qtype])
         rng.shuffle(items)
-        selected[qtype] = items[: eval_n // 2]
+        shuffled[qtype] = items
+    return shuffled
+
+
+def ingest(
+    *,
+    corpus_dir: str | Path,
+    questions_dir: str | Path,
+    pool: int = 300,
+    evaluate: int = 100,
+    seed: int = DEFAULT_SEED,
+    clean: bool = False,
+    smoke: bool = False,
+) -> IngestReport:
+    corpus = Path(corpus_dir)
+    questions_out = Path(questions_dir)
+    pool_n = 5 if smoke else pool
+    eval_n = 4 if smoke else evaluate
+    if clean and corpus.exists():
+        shutil.rmtree(corpus)
+    if not smoke:
+        corpus.mkdir(parents=True, exist_ok=True)
+
+    pooled = collect_pool(pool_n)
+    paragraphs = pooled.paragraphs
+    seen, empty, dropped = pooled.seen, pooled.empty, pooled.dropped
+    selected = {
+        qtype: items[: eval_n // 2]
+        for qtype, items in shuffled_selection(pooled.candidates, seed).items()
+    }
 
     if not smoke:
         for name, text in paragraphs.items():

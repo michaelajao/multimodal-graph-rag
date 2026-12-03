@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "name": "revision-hotpotqa-bridge-extension",
+  "corpus": "hotpotqa",
+  "corpus_dir": "hotpotqa_corpus",
+  "question_set": "data/questions/questions_hotpotqa_bridge_ext300.json",
+  "systems": ["dense-top3", "baseline", "+KGret"],
+  "generators": ["llama4-scout", "gpt-6-luna", "gemma-4-31b", "gemini-3.8-flash"],
+  "pricing_snapshot": "configs/pricing_2026-10-20.json",
+  "retrieval_method": "dense-plus-graph-expansion",
+  "candidate_budget": 5,
+  "graph_version": "legacy-v1",
+  "visual_retriever": "clip-vit-b32",
+  "judge": "deepseek-v4-pro",
+  "vision_judge": "gpt-6.1-sol",
+  "prompt_version": "evidence-attribution-v2",
+  "seed": 20260903,
+  "repetition": 1,
+  "bridge_hops": 2,
+  "vision_mode": "pixels",
+  "controls": ["normal"],
+  "judge_faithfulness": false,
+  "metadata": {
+    "research_questions": ["RQ1"],
+    "minimum_questions": 300,
+    "bootstrap_iterations": 10000,
+    "multiplicity_correction": "holm",
+    "status": "questions written by scripts/extend_hotpotqa_questions.py; not yet run",
+    "note": "300 further bridge questions from the 600-question pool the corpus was built from, disjoint from the 100 in primary_revision.json; same corpus, graph, arms, hops, and seed. +HippoRAG is left out because its index is not on this machine. Pool with the original 100 using scripts/pooled_extension.py."
+  }
+}

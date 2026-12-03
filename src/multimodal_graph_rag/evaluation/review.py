@@ -11,7 +11,10 @@ returns four binary verdicts, each with the reason it gave:
                   asked of image-gold items only; 1 means it leaks)
 
 An item is rejected when any of the first three is 0. Leakage is reported
-separately and decides the item's pixel-only status, not its acceptance.
+separately and decides the item's pixel-only status, not its acceptance. The
+leakage prompt carries the caption and the paper text, cut at
+``MAX_LEAKAGE_CHARS`` unless a larger cap (or none) is passed, and can be run
+without the other three criteria.
 
 Each verdict is its own call, so it goes through ``ModelClient.judge``
 unchanged: one justification sentence, then the digit alone on the last line,
@@ -162,14 +165,19 @@ def leakage_texts(
     question: QuestionRecord,
     captions: Mapping[str, str],
     corpus_dir: str | Path,
+    max_chars: int | None = MAX_LEAKAGE_CHARS,
 ) -> tuple[str, str, bool]:
-    """Caption and retrievable corpus text for the question's gold image."""
+    """Caption and retrievable corpus text for the question's gold image.
+
+    ``max_chars`` caps the caption and text together; ``None`` sends the whole
+    paper text.
+    """
     source = question.gold_sources[0]
     caption = str(captions.get(source, "")).strip()
     text = corpus_text_for_image(corpus_dir, source).strip()
-    truncated = len(text) + len(caption) > MAX_LEAKAGE_CHARS
+    truncated = max_chars is not None and len(text) + len(caption) > max_chars
     if truncated:
-        text = text[: max(0, MAX_LEAKAGE_CHARS - len(caption))] + " [text cut here]"
+        text = text[: max(0, max_chars - len(caption))] + " [text cut here]"
     return (
         caption or "(no caption)",
         text or "(no corpus text for this page)",
@@ -198,35 +206,49 @@ def build_items(
     corpus_dir: str | Path,
     image_dir: str | Path | None = None,
     captions: Mapping[str, str] | None = None,
+    criteria: Sequence[str] = CRITERIA,
+    max_leakage_chars: int | None = MAX_LEAKAGE_CHARS,
 ) -> list[ReviewItem]:
-    """Every review call for the set, in question order (done ones included)."""
+    """Every review call for the set, in question order (done ones included).
+
+    ``criteria`` limits the calls to those criteria; with leakage alone no gold
+    image or gold excerpt is read, since that prompt shows neither.
+    ``max_leakage_chars`` caps the paper text the leakage prompt carries, and
+    ``None`` sends all of it.
+    """
+    unknown = [c for c in criteria if c not in CRITERIA]
+    if unknown:
+        raise ConfigurationError(f"unknown review criteria: {unknown}")
     items: list[ReviewItem] = []
     for question in questions:
-        images = gold_images(question, image_dir)
-        evidence = "\n\n".join(
-            ([IMAGE_EVIDENCE] if images else [])
-            + [
-                f"[{source}]\n{text}"
-                for source, text in gold_excerpts(question, corpus_dir)
-            ]
-        )
-        shared = {
-            "question": question.question,
-            "reference": question.answer,
-            "evidence": evidence,
-        }
-        prompts = {
-            "answerable": ANSWERABLE_PROMPT.format(**shared),
-            "unique": UNIQUE_PROMPT.format(**shared),
-            "well_formed": WELL_FORMED_PROMPT.format(
-                question=question.question,
-                figure_note=FIGURE_NOTE if images else "",
-            ),
-        }
+        prompts: dict[str, str] = {}
+        images: list[Path] = []
+        if set(criteria) - {"leakage"}:
+            images = gold_images(question, image_dir)
+            evidence = "\n\n".join(
+                ([IMAGE_EVIDENCE] if images else [])
+                + [
+                    f"[{source}]\n{text}"
+                    for source, text in gold_excerpts(question, corpus_dir)
+                ]
+            )
+            shared = {
+                "question": question.question,
+                "reference": question.answer,
+                "evidence": evidence,
+            }
+            prompts = {
+                "answerable": ANSWERABLE_PROMPT.format(**shared),
+                "unique": UNIQUE_PROMPT.format(**shared),
+                "well_formed": WELL_FORMED_PROMPT.format(
+                    question=question.question,
+                    figure_note=FIGURE_NOTE if images else "",
+                ),
+            }
         truncated = False
         if question.is_visual:
             caption, text, truncated = leakage_texts(
-                question, captions or {}, corpus_dir
+                question, captions or {}, corpus_dir, max_leakage_chars
             )
             prompts["leakage"] = LEAKAGE_PROMPT.format(
                 question=question.question,
@@ -235,7 +257,7 @@ def build_items(
                 text=text,
             )
         for criterion in CRITERIA:
-            if criterion in prompts:
+            if criterion in prompts and criterion in criteria:
                 items.append(
                     ReviewItem(
                         set_name,
@@ -248,6 +270,18 @@ def build_items(
                     )
                 )
     return items
+
+
+def leakage_size(items: Sequence[ReviewItem]) -> dict[str, int]:
+    """How many leakage prompts were cut, and how many characters they carry."""
+    sizes = sorted(len(i.prompt) for i in items if i.criterion == "leakage")
+    return {
+        "prompts": len(sizes),
+        "truncated": sum(i.truncated for i in items if i.criterion == "leakage"),
+        "total_chars": sum(sizes),
+        "median_chars": sizes[len(sizes) // 2] if sizes else 0,
+        "max_chars": sizes[-1] if sizes else 0,
+    }
 
 
 def pending(items: Sequence[ReviewItem], store: JudgementStore) -> list[ReviewItem]:
@@ -375,6 +409,7 @@ __all__ = [
     "family",
     "gold_excerpts",
     "item_verdicts",
+    "leakage_size",
     "pending",
     "run_item",
     "summarise_review",

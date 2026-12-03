@@ -122,6 +122,32 @@ def _question_matrix(rows: Sequence[Sequence[float]]) -> np.ndarray:
     return matrix
 
 
+def cluster_labels(groups: Sequence[object]) -> tuple[np.ndarray, int]:
+    """Integer cluster index of every row, and the number of clusters."""
+    labels = list(groups)
+    if not labels:
+        raise ValueError("expected one cluster label per question")
+    order = {label: i for i, label in enumerate(dict.fromkeys(labels))}
+    return np.array([order[label] for label in labels], dtype=int), len(order)
+
+
+def cluster_weights(
+    clusters: np.ndarray,
+    count: int,
+    iterations: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """How often each row enters each resample when whole clusters are drawn.
+
+    Row ``i`` of the result holds the multiplicity of every question in
+    resample ``i``: a cluster drawn twice gives each of its questions weight 2.
+    """
+    draws = rng.integers(0, count, size=(iterations, count))
+    multiplicity = np.zeros((iterations, count))
+    np.add.at(multiplicity, (np.arange(iterations)[:, None], draws), 1.0)
+    return multiplicity[:, clusters]
+
+
 def cluster_bootstrap_delta(
     reference: Sequence[Sequence[float]],
     treatment: Sequence[Sequence[float]],
@@ -129,12 +155,16 @@ def cluster_bootstrap_delta(
     iterations: int = 10_000,
     confidence: float = 0.95,
     seed: int = 0,
+    groups: Sequence[object] | None = None,
 ) -> PairedEstimate:
     """Mean paired difference over question-by-generator cells.
 
     Rows are questions and columns generators. Questions are resampled with
     all their generator outcomes together, so answers to one question are
-    never treated as independent.
+    never treated as independent. With ``groups`` (one label per question,
+    such as the paper a question was written on) whole groups are resampled
+    instead, which keeps questions of one paper together; each resample's mean
+    is taken over the questions it holds.
     """
     before, after = _question_matrix(reference), _question_matrix(treatment)
     if before.shape != after.shape:
@@ -143,8 +173,15 @@ def cluster_bootstrap_delta(
         raise ValueError("iterations must be at least 100")
     per_question = (after - before).mean(axis=1)
     rng = np.random.default_rng(seed)
-    draws = rng.integers(0, len(per_question), size=(iterations, len(per_question)))
-    means = per_question[draws].mean(axis=1)
+    if groups is None:
+        draws = rng.integers(0, len(per_question), size=(iterations, len(per_question)))
+        means = per_question[draws].mean(axis=1)
+    else:
+        if len(groups) != len(per_question):
+            raise ValueError("one group label per question is required")
+        clusters, count = cluster_labels(groups)
+        weights = cluster_weights(clusters, count, iterations, rng)
+        means = (weights @ per_question) / weights.sum(axis=1)
     alpha = 1 - confidence
     return PairedEstimate(
         delta=float(per_question.mean()),
@@ -156,12 +193,17 @@ def cluster_bootstrap_delta(
 
 
 def sign_flip_test(
-    differences: Sequence[float], *, iterations: int = 10_000, seed: int = 0
+    differences: Sequence[float],
+    *,
+    iterations: int = 10_000,
+    seed: int = 0,
+    groups: Sequence[object] | None = None,
 ) -> float:
     """Two-sided permutation p-value for a zero mean paired difference.
 
     Each question's difference keeps its size and takes a random sign, which
-    is the exchange the null hypothesis of no system effect allows.
+    is the exchange the null hypothesis of no system effect allows. With
+    ``groups`` the sign is drawn once per group and shared by its questions.
     """
     values = np.asarray(differences, dtype=float)
     if values.ndim != 1 or values.size == 0:
@@ -169,9 +211,14 @@ def sign_flip_test(
     if iterations < 100:
         raise ValueError("iterations must be at least 100")
     observed = abs(values.mean())
-    signs = np.random.default_rng(seed).choice(
-        [-1.0, 1.0], size=(iterations, values.size)
-    )
+    rng = np.random.default_rng(seed)
+    if groups is None:
+        signs = rng.choice([-1.0, 1.0], size=(iterations, values.size))
+    else:
+        if len(groups) != values.size:
+            raise ValueError("one group label per question is required")
+        clusters, count = cluster_labels(groups)
+        signs = rng.choice([-1.0, 1.0], size=(iterations, count))[:, clusters]
     permuted = np.abs((signs * values).mean(axis=1))
     return float(
         (1 + np.count_nonzero(permuted >= observed - 1e-12)) / (iterations + 1)

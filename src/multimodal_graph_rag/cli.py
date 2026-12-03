@@ -60,6 +60,7 @@ from .evaluation.multimodal import (
     gold_sent,
     merge_caption_arms,
     text_recoverable,
+    with_papers,
 )
 from .evaluation.pooled import adjust_family, compare, load_outcomes
 from .evaluation.posthoc import (
@@ -76,10 +77,12 @@ from .evaluation.posthoc import (
 from .evaluation.review import (
     CRITERIA,
     ITEM_FIELDS,
+    MAX_LEAKAGE_CHARS,
     build_items,
     check_reviewer_family,
     check_vision,
     item_verdicts,
+    leakage_size,
     summarise_review,
     write_summary,
 )
@@ -90,11 +93,14 @@ from .pipelines.evaluate import (
     LEGACY_GENERATOR_MAX_TOKENS,
     EvaluationSettings,
     capped_records,
+    replay_sources,
     run_evaluation,
 )
 from .pipelines.systems import (
     COMPARATOR_SYSTEMS,
     PASSAGE_RETRIEVERS,
+    SHORT_ANSWER_INSTRUCTION,
+    SHORT_PROMPT_VERSIONS,
     RunContext,
     passage_arm_report,
 )
@@ -285,6 +291,9 @@ def cmd_questions(args: argparse.Namespace) -> int:
 
 def cmd_evaluate(args: argparse.Namespace) -> int:
     config = load_experiment_config(args.config)
+    if args.replay:
+        # A replay retrieves nothing, so the corpus and comparator files need not exist.
+        return _replay_trace(args, config)
     missing = config.validate_paths()
     if missing and not args.dry_run:
         raise ConfigurationError("missing configured paths:\n  " + "\n  ".join(missing))
@@ -317,6 +326,85 @@ def cmd_evaluate(args: argparse.Namespace) -> int:
         run_evaluation(
             settings, client, resume_trace=Path(args.resume) if args.resume else None
         )
+    return 0
+
+
+def _replay_trace(args: argparse.Namespace, config: ExperimentConfig) -> int:
+    """Generate again from every stored record of --replay, under this config.
+
+    Only text arms replay; the new trace is a new file and the source is read
+    only. --dry-run prices it from the source records and calls nothing.
+    """
+    if not args.model:
+        raise ConfigurationError("--replay uses one generator; pass --model")
+    if args.model not in GENERATORS:
+        raise ConfigurationError(f"unknown generator: {args.model}")
+    if args.regenerate_capped:
+        raise ConfigurationError("--replay and --regenerate-capped are separate passes")
+    missing = [
+        f"{label}: {value}"
+        for label, value in (
+            ("question_set", config.question_set),
+            ("pricing_snapshot", config.pricing_snapshot),
+            ("--replay", args.replay),
+        )
+        if not Path(value).exists()
+    ]
+    if missing:
+        raise ConfigurationError("missing paths:\n  " + "\n  ".join(missing))
+    pricing = load_pricing(config.pricing_snapshot)
+    settings = EvaluationSettings.from_config(
+        config, args.model, pricing_captured_on=pricing.captured_on, limit=args.limit
+    )
+    if args.budget_usd is not None:
+        settings = replace(settings, budget_usd=args.budget_usd)
+    trace = Path(args.replay)
+    questions = load_questions(settings.question_file)
+    if settings.limit:
+        questions = questions[: settings.limit]
+    systems = list(settings.systems)
+    stored = replay_sources(trace, systems, questions)
+    price = pricing.price(args.model)
+    extra = (
+        len(SHORT_ANSWER_INSTRUCTION) // 4
+        if config.prompt_version in SHORT_PROMPT_VERSIONS
+        else 0
+    )
+    chosen = [stored[(q.id, name)] for q in questions for name in systems]
+    # A short answer costs a few tokens, but a reasoning model may spend more on
+    # thought, so the ceiling is the source reply's length (itself capped).
+    floor = sum(price.cost(int(r["input_tokens"]) + extra, 20) for r in chosen)
+    ceiling = sum(
+        price.cost(int(r["input_tokens"]) + extra, max(int(r["output_tokens"]), 20))
+        for r in chosen
+    )
+    judged = sum(
+        float(verdict["cost_usd"])
+        for r in chosen
+        for key, verdict in r["raw_judges"].items()
+        if key == "accuracy" or settings.judge_faithfulness
+    )
+    print(
+        f"{trace.name}: {len(chosen)} records ({len(questions)} questions x "
+        f"{len(systems)} arms) to generate again with {args.model}"
+    )
+    print(f"  arms: {systems}")
+    print(
+        f"  prompt_version: {config.prompt_version}  config identity: {config.config_hash}"
+    )
+    print(
+        f"  generation ${floor:.2f} to ${ceiling:.2f}; judging about ${judged:.2f} "
+        f"(the source trace's measured judge spend, {settings.text_judge}); "
+        f"{(2 if settings.judge_faithfulness else 1) * len(chosen)} judge calls"
+    )
+    if args.dry_run:
+        return 0
+    run_evaluation(
+        settings,
+        ModelClient(pricing),
+        resume_trace=Path(args.resume) if args.resume else None,
+        replay_from=trace,
+    )
     return 0
 
 
@@ -586,12 +674,18 @@ def cmd_judge_pass(args: argparse.Namespace) -> int:
 def cmd_review_questions(args: argparse.Namespace) -> int:
     questions = load_questions(args.questions)
     set_name = Path(args.questions).stem
-    check_reviewer_family(args.reviewer, args.author)
+    criteria = tuple(args.criteria or CRITERIA)
+    # A set the benchmark's own annotators wrote has no model author to exclude.
+    author = args.author or "human"
+    if args.author:
+        check_reviewer_family(args.reviewer, args.author)
     pricing = load_pricing(args.pricing)
     price = pricing.price(args.reviewer)
     captions: dict[str, str] = {}
     if any(q.is_visual for q in questions):
-        check_vision(args.reviewer)
+        # Leakage is judged from text, so only the other criteria need sight.
+        if set(criteria) - {"leakage"}:
+            check_vision(args.reviewer)
         captions_file = Path(
             args.captions or Path(args.image_dir or ".") / "captions.json"
         )
@@ -604,6 +698,9 @@ def cmd_review_questions(args: argparse.Namespace) -> int:
         corpus_dir=args.corpus_dir,
         image_dir=args.image_dir,
         captions=captions,
+        criteria=criteria,
+        # 0 sends the whole paper text.
+        max_leakage_chars=args.leakage_max_chars or None,
     )
     store = JudgementStore(args.output)
     todo = pending_reviews(items, store)
@@ -611,17 +708,27 @@ def cmd_review_questions(args: argparse.Namespace) -> int:
     by_criterion = {c: sum(i.criterion == c for i in todo) for c in CRITERIA}
     print(
         f"{set_name}: {len(todo)} of {len(items)} calls to do with {args.reviewer} "
-        f"(author {args.author}), about ${estimate:.2f}; {by_criterion}"
+        f"(author {author}), about ${estimate:.2f}; {by_criterion}"
     )
+    if "leakage" in criteria:
+        size = leakage_size(todo)
+        cap = args.leakage_max_chars or "none"
+        if size["prompts"]:
+            print(
+                f"leakage prompts to send (text cap {cap}): {size['prompts']}, of "
+                f"which {size['truncated']} cut; {size['total_chars']} input "
+                f"characters in all, median {size['median_chars']}, longest "
+                f"{size['max_chars']}"
+            )
     if args.dry_run:
         return 0
     client = ModelClient(pricing)
     for number, item in enumerate(todo, 1):
-        store.add(run_review_item(item, client, args.reviewer, args.author))
+        store.add(run_review_item(item, client, args.reviewer, author))
         if number % 25 == 0:
             print(f"  {number}/{len(todo)}", flush=True)
     summary = summarise_review(
-        questions, set_name, store, reviewer=args.reviewer, author=args.author
+        questions, set_name, store, reviewer=args.reviewer, author=author
     )
     summary_path = Path(args.summary or Path(args.output).with_suffix(".summary.json"))
     write_summary(summary, summary_path)
@@ -770,9 +877,14 @@ def cmd_multimodal_analysis(args: argparse.Namespace) -> int:
             )
         )
         print(f"adjudication changed {changed} primary verdicts")
+    screened = merge_caption_arms(pixels, captions)
+    if args.cluster == "paper":
+        flagged = with_papers(flagged, flagged_questions)
+        screened = with_papers(screened, screened_questions)
+        obscure = with_papers(obscure, obscure_questions)
     report = analyse(
         flagged=flagged,
-        screened=merge_caption_arms(pixels, captions),
+        screened=screened,
         obscure=obscure,
         recoverable_from_text=text_recoverable(args.integrity),
         flagged_sent=gold_sent(args.flagged, flagged_questions, PIXELS),
@@ -997,6 +1109,16 @@ def build_parser() -> argparse.ArgumentParser:
             "cap (--dry-run prices it)"
         ),
     )
+    evaluate.add_argument(
+        "--replay",
+        default=None,
+        help=(
+            "trace_*.jsonl whose every record (text arms only) is answered again "
+            "from its stored evidence under --config and --model, into a new "
+            "trace; the source is not touched, --resume continues the new trace, "
+            "and --dry-run prices it"
+        ),
+    )
     evaluate.set_defaults(handler=cmd_evaluate)
 
     retrieval_ab = commands.add_parser(
@@ -1104,7 +1226,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="model review of a model-authored question set (resumable; --dry-run prices it)",
     )
     review.add_argument("questions", help="the question set to review")
-    review.add_argument("--author", required=True, help="model alias that wrote it")
+    review.add_argument(
+        "--author",
+        default=None,
+        help="model alias that wrote it; leave out for a human-written set",
+    )
+    review.add_argument(
+        "--criteria",
+        nargs="+",
+        choices=CRITERIA,
+        default=None,
+        help="ask only these criteria (default: all four); 'leakage' alone needs "
+        "no vision model and reads no gold image",
+    )
+    review.add_argument(
+        "--leakage-max-chars",
+        type=int,
+        default=MAX_LEAKAGE_CHARS,
+        help=(
+            "cap on the caption plus paper text in the leakage prompt; 0 sends the "
+            f"whole paper text (default {MAX_LEAKAGE_CHARS})"
+        ),
+    )
     review.add_argument(
         "--reviewer", required=True, help="model alias of another family"
     )
@@ -1190,6 +1333,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     multimodal.add_argument("--iterations", type=int, default=10_000)
     multimodal.add_argument("--seed", type=int, default=20261022)
+    multimodal.add_argument(
+        "--cluster",
+        choices=("question", "paper"),
+        default="question",
+        help="resample single questions (as reported) or whole papers",
+    )
     multimodal.add_argument("--output", required=True)
     multimodal.set_defaults(handler=cmd_multimodal_analysis)
 

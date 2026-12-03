@@ -39,7 +39,9 @@ scripts/                 hotpotqa_table_rows.py (LaTeX rows of the HotpotQA
                          figure_set_judge_summary.py (faithfulness,
                          adjudication and sufficiency counts on the figure
                          sets) and paper_figures.py (the gold-evidence
-                         completeness figure from the retrieval-only reports)
+                         completeness figure from the retrieval-only reports);
+                         the referee-response checks are listed under
+                         "Revision checks" below
 ```
 
 Runs write their traces, summaries and judgement files to `artifacts/runs/`,
@@ -160,6 +162,7 @@ after writing the completed rows as `detail_partial_*.csv`.
 | `+lexical`             | dense top-3 plus chunks naming a question entity, no graph edges   |
 | `+random`              | dense top-3 plus random chunks from unretrieved sources            |
 | `+HippoRAG`            | HippoRAG 2 top-`k`, precomputed in its own environment             |
+| `+PPR`                 | dense top-3 plus 2 documents ranked by personalised PageRank       |
 | `+multimodal`          | baseline passages plus a CLIP-retrieved crop (pixels or caption)   |
 | `+both`                | `+multimodal` plus graph facts restricted to its passages          |
 | `control:closed-book`  | no context                                                         |
@@ -208,6 +211,33 @@ caption and the author caption and labels each item; it does not filter the
 benchmark. It also reports how many questions name their own modality (40 of
 579), which the model-authored protocols forbid — a real difference between
 the sets rather than something to normalise away.
+
+### Revision checks
+
+These answer referee points. The scripts read stored traces and call no
+remote model; the configs are priced with `--dry-run` before any run.
+
+```powershell
+# RQ3 resampled by paper as well as by question, and the gain split by whether the top crop was gold
+python scripts/rq3_paper_clustered.py artifacts/runs
+rag multimodal-analysis --help      # --cluster paper does the same for one set
+# Rank of the gold crop over all crops and within the question's own paper (local CLIP only)
+python scripts/image_scope_retrieval.py artifacts/runs/image_scope_retrieval.json
+# Gold completeness of +PPR from the graph alone, against dense top-5 and +KGret
+python scripts/ppr_completeness.py --set bridge data/questions/questions_hotpotqa_bridge.json <5 traces> --set comparison data/questions/questions_hotpotqa_comparison.json <5 traces> --output artifacts/runs/ppr_completeness_hotpotqa.json
+# 300 further bridge questions from the same corpus pool, and the pooled analysis over old and new
+python scripts/extend_hotpotqa_questions.py --count 300 --output data/questions/questions_hotpotqa_bridge_ext300.json
+python scripts/pooled_extension.py --help
+
+# Short-answer prompt (exact match), replaying the passages of a stored trace
+rag evaluate --config configs/hotpotqa_bridge_short.json --replay artifacts/runs/trace_<run>.jsonl --dry-run
+# Figure retrieval restricted to the question's paper ("retrieval_scope": "paper")
+rag evaluate --config configs/spiqa_native_visual_paper_scope_lean.json --dry-run
+```
+
+`prompt_version` and `retrieval_scope` enter a run's identity hash only when
+they differ from their defaults, so the hashes of the reported runs are
+unchanged.
 
 ### Audits and statistics
 
