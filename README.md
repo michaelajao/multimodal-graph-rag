@@ -35,16 +35,16 @@ configs/                 experiment configs and the frozen pricing snapshots
 data/questions/          released question sets
 data/graphs/             extracted-triple caches (one per corpus)
 scripts/                 hotpotqa_table_rows.py (LaTeX rows of the HotpotQA
-                         tables from the pooled-analysis reports) and
+                         tables from the pooled-analysis reports),
                          figure_set_judge_summary.py (faithfulness,
-                         adjudication and sufficiency counts on the figure sets)
-artifacts/spotcheck/     the samples and the scorer for the author spot-check
+                         adjudication and sufficiency counts on the figure
+                         sets) and paper_figures.py (the gold-evidence
+                         completeness figure from the retrieval-only reports)
 ```
 
 Runs write their traces, summaries and judgement files to `artifacts/runs/`,
-which is not tracked. The first submission's runs, question sets, scripts and
-report were removed from the tree on 2026-12-02 and remain in the git history
-at commit `d68218c`.
+which is not tracked. The per-question outputs, judge verdicts and evidence
+states are available from the corresponding author on request.
 
 ## Installation
 
@@ -131,6 +131,7 @@ rag holm-family artifacts/runs/pooled_hotpotqa_bridge.json artifacts/runs/pooled
 rag multimodal-analysis --help      # the RQ3 table and tests, from the figure-set traces
 python scripts/hotpotqa_table_rows.py artifacts/runs/pooled_hotpotqa_bridge.json artifacts/runs/pooled_hotpotqa_comparison.json
 python scripts/figure_set_judge_summary.py artifacts/runs artifacts/runs/figure_faithfulness_summary.json
+python scripts/paper_figures.py rq1 artifacts/runs/retrieval_ab_questions_hotpotqa_bridge_h2.json artifacts/runs/retrieval_ab_questions_hotpotqa_comparison_h2.json fig_rq1.pdf
 ```
 
 The figure sets ran from the `*_lean.json` configs, which keep a reduced set
@@ -258,23 +259,19 @@ judge model.
 - The graph-seeded SPIQA cross-paper set is labelled `graph_seeded` and is
   reported separately from the independently authored sets.
 
-## Status of the revision
+## Status
 
-The runs for the revision are complete: the HotpotQA bridge and comparison
-sets on five generators with every passage arm, the HippoRAG 2 comparator and
-the control arms; the SPIQA cross-paper set on the same generators with the
-dense baseline, `+KG` and `+KGret`; and the SPIQA and PubLayNet figure sets
-on four generators. What was planned and not carried out is listed in the
-paper's table of deviations. The working plan and its dated run log were
-removed from the tree on 2026-12-02; the last version is in the git history
-(`git show dbc9a4c:docs/REVISION_PLAN.md`).
+The runs reported in the paper are complete: the HotpotQA bridge and
+comparison sets on five generators with every passage arm, the HippoRAG 2
+comparator and the control arms; the SPIQA cross-paper set on the same
+generators with the dense baseline, `+KG` and `+KGret`; and the SPIQA and
+PubLayNet figure sets on four generators. What was planned and not carried out
+is listed in the paper's table of deviations.
 
 The judges, the question review and the triple labels are model judgements.
 They are checked by synthetic calibration, a second judge with an adjudicator
-on disagreements, and a blind audit by a third model. An author spot-check of
-the samples in `artifacts/spotcheck/`, with the audit model's labels shown as
-proposals, is in progress. None of this is independent human annotation, and
-the paper's limitations say so.
+on disagreements, and a blind audit by a third model. None of this is
+independent human annotation, and the paper's limitations say so.
 
 ## Development
 
@@ -282,6 +279,3 @@ the paper's limitations say so.
 ruff check .
 ruff format --check .
 ```
-
-The offline test suite was removed from the tree on 2026-12-02 and is in the
-git history at commit `dbc9a4c`.
