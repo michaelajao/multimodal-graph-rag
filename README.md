@@ -228,6 +228,8 @@ python scripts/ppr_completeness.py --set bridge data/questions/questions_hotpotq
 # 300 further bridge questions from the same corpus pool, and the pooled analysis over old and new
 python scripts/extend_hotpotqa_questions.py --count 300 --output data/questions/questions_hotpotqa_bridge_ext300.json
 python scripts/pooled_extension.py --help
+# McNemar tests for +PPR, chance rates of the crop rankings, and the RQ3 contrasts outside the Holm family resampled by paper
+python scripts/revision_derived_checks.py artifacts/runs
 
 # Short-answer prompt (exact match), replaying the passages of a stored trace
 rag evaluate --config configs/hotpotqa_bridge_short.json --replay artifacts/runs/trace_<run>.jsonl --dry-run
