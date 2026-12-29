@@ -14,6 +14,7 @@ the rows between a table's \\midrule and \\bottomrule.
 
 import json
 import sys
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 ROWS = [
@@ -44,10 +45,17 @@ SPLITS = [
 ]
 
 
+def rounded(x, places=3):
+    """Half away from zero, after clearing the float error of a mean of 0s and 1s."""
+    step = Decimal(1).scaleb(-places)
+    return Decimal(repr(round(x, 9))).quantize(step, ROUND_HALF_UP)
+
+
 def num(x, signed=False):
-    if abs(x) < 0.0005:
+    value = rounded(x)
+    if value == 0:
         return "0.000"
-    text = f"{x:+.3f}" if signed else f"{x:.3f}"
+    text = f"{value:+}" if signed else f"{value}"
     return text.replace("-", "$-$").replace("+", "$+$")
 
 
@@ -118,18 +126,20 @@ def pergen_table(bridge, comparison):
         ("control:oracle", "Oracle"),
         ("control:closed-book", "Closed-book"),
     ]
+    generators = [g for g in GENERATORS if g in bridge["generators"]]
+    width = len(generators) + 1
     lines = []
     for b, (report, title) in enumerate(
         ((bridge, "Bridge"), (comparison, "Comparison"))
     ):
         if b:
             lines.append("\\midrule")
-        lines.append(f"\\multicolumn{{6}}{{@{{}}l}}{{\\emph{{{title}}}}} \\\\")
+        lines.append(f"\\multicolumn{{{width}}}{{@{{}}l}}{{\\emph{{{title}}}}} \\\\")
         for key, label in systems:
             per = report["per_generator"][key]
             cells = [label] + [
                 f"{per[g]['em']:.2f} / {per[g]['contains']:.2f} / {per[g]['acc']:.2f}"
-                for g in GENERATORS
+                for g in generators
             ]
             lines.append(" & ".join(cells) + " \\\\")
     return lines

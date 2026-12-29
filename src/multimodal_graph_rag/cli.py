@@ -441,6 +441,8 @@ def _regenerate_capped(args: argparse.Namespace, config: ExperimentConfig) -> in
     settings = EvaluationSettings.from_config(
         config, args.model, pricing_captured_on=pricing.captured_on, limit=args.limit
     )
+    if args.budget_usd is not None:
+        settings = replace(settings, budget_usd=args.budget_usd)
     run_evaluation(
         settings, ModelClient(pricing), resume_trace=trace, regenerate_capped=True
     )

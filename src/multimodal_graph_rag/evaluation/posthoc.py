@@ -191,6 +191,9 @@ class JudgementStore:
 
 
 def primary_accuracy(record: Mapping[str, Any]) -> int:
+    """The primary judge's verdict, with an empty answer always incorrect."""
+    if not record["answer"].strip():
+        return 0
     return int(record["raw_judges"]["accuracy"]["value"])
 
 

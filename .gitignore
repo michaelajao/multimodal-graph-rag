@@ -8,6 +8,9 @@ docs/Graph_Rag/
 # Secrets
 .env
 
+# Research journal, kept on this machine only
+research/
+
 # Personal assistant configuration and the author spot-check working files
 .claude/
 artifacts/spotcheck/

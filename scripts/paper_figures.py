@@ -12,8 +12,9 @@ McNemar p before adjustment. Every value is computed from the per-question
 outcomes of the ``rag retrieval-ab`` reports and printed for checking.
 
 Text is set by pdflatex through the PGF backend in the manuscript's own
-sans-serif at its \\footnotesize (10 pt), and the colours are the manuscript's
-Okabe-Ito palette, so the figure matches the TikZ figures beside it.
+sans-serif at its \\footnotesize (10 pt), with the number columns at 9 pt and
+their heads at 8 pt, and the colours are the manuscript's Okabe-Ito palette, so
+the figure matches the TikZ figures beside it.
 """
 
 from __future__ import annotations
@@ -37,7 +38,8 @@ C_GRAPH = "#009E73"
 C_ALT = "#F0E442"
 
 FOOTNOTESIZE = 10.0  # \footnotesize of a 12pt elsarticle
-SMALL = 10.95  # \small of a 12pt elsarticle
+NUMBERS = 9.0  # the number columns
+HEADS = 8.0  # the heads of the number columns
 TEXT_WIDTH_IN = 390.0 / 72.27  # \textwidth of elsarticle preprint, 12pt
 
 REFERENCE = "baseline"
@@ -51,7 +53,11 @@ ARMS = [  # (key in the report, row label, fill)
     ("+HippoRAG", r"HippoRAG\,2", ("mix", C_GRAPH, 0.35, "white")),
     ("+KGret", "+KGret", ("mix", C_GRAPH, 0.80, "white")),
 ]
-PANELS = [("bridge", r"Bridge ($n=100$)"), ("comparison", r"Comparison ($n=100$)")]
+PANELS = [  # (question type, title, right end of the count axis)
+    ("bridge", r"Bridge ($n=100$)", 80),
+    ("comparison", r"Comparison ($n=100$)", 97),
+]
+AXIS_START = 35
 
 
 def mix(colour: str, share: float, other: str) -> tuple[float, float, float]:
@@ -122,28 +128,28 @@ def draw_rq1(bridge: Path, comparison: Path, output: Path) -> None:
 
     n_rows = len(ARMS)
     row_h = 0.5 / 2.54  # TikZ row pitch, 0.5 cm, in inches
-    top_pad, bottom_pad = 0.56, 0.52
+    top_pad, bottom_pad = 0.46, 0.46
     height = top_pad + n_rows * row_h + bottom_pad
     fig = Figure(figsize=(TEXT_WIDTH_IN, height))
 
-    label_w = 1.24  # inches for the row labels
-    dots_w = 60 * 0.04 / 2.54  # 35..95 questions at 0.04 cm each
-    text_offset = 0.15  # inches from the end of the dot axis to the numbers
-    text_w = 1.02
-    gap = 0.12
-    lo, hi = 35, 95
+    label_w = 1.13  # inches for the row labels
+    inch_per_question = 0.0129  # the same scale in both panels
+    # Inches from the end of the dot axis to the right edge of each number column.
+    columns = {"complete": 0.21, "paired": 0.79, "p": 1.33}
+    widths = [(end - AXIS_START) * inch_per_question for _, _, end in PANELS]
+    gap = TEXT_WIDTH_IN - label_w - sum(widths) - 2 * columns["p"] - 0.04
     ax_bottom = bottom_pad / height
     ax_height = n_rows * row_h / height
 
     axes = []
     x0 = label_w
-    for _ in PANELS:
+    for dots_w in widths:
         axes.append(
             fig.add_axes(
                 (x0 / TEXT_WIDTH_IN, ax_bottom, dots_w / TEXT_WIDTH_IN, ax_height)
             )
         )
-        x0 += dots_w + text_w + gap
+        x0 += dots_w + columns["p"] + gap
 
     # Light bands on alternate rows, across labels, dots and numbers.
     band = blended_transform_factory(fig.transFigure, axes[0].transData)
@@ -151,119 +157,123 @@ def draw_rq1(bridge: Path, comparison: Path, output: Path) -> None:
         fig.add_artist(
             Rectangle(
                 (0.0, i - 0.5),
-                (x0 - gap) / TEXT_WIDTH_IN,
+                1.0,
                 1.0,
                 transform=band,
-                facecolor=grey(0.04),
+                facecolor=grey(0.05),
                 edgecolor="none",
                 zorder=0,
             )
         )
 
-    for ax, (name, title) in zip(axes, PANELS, strict=True):
+    for ax, (name, title, end), dots_w in zip(axes, PANELS, widths, strict=True):
         rows = data[name]
         reference = next(r for r in rows if r["key"] == REFERENCE)["complete"]
-        ax.set_xlim(lo, hi)
+        ax.set_xlim(AXIS_START, end)
         ax.set_ylim(n_rows - 0.5, -0.5)
         ax.set_axis_off()
         ax.patch.set_alpha(0)
+        beside = blended_transform_factory(ax.transAxes, ax.transData)
         for v in (40, 60, 80):
             ax.add_line(
-                Line2D(
-                    [v, v], [-0.55, n_rows - 0.4], color=grey(0.15), lw=0.5, zorder=1
-                )
+                Line2D([v, v], [-0.5, n_rows - 0.4], color=grey(0.2), lw=0.5, zorder=1)
             )
-            ax.text(v, n_rows - 0.15, str(v), ha="center", va="top", color=grey(0.75))
+            ax.text(v, n_rows - 0.2, str(v), ha="center", va="top", color=grey(0.8))
         ax.add_line(
             Line2D(
                 [reference, reference],
-                [-0.55, n_rows - 0.4],
+                [-0.5, n_rows - 0.4],
                 color=mix(C_TEXT, 0.8, "black"),
-                lw=0.9,
+                lw=1.0,
                 ls=(0, (3, 2)),
                 zorder=2,
             )
         )
-        # Rule between the comparators and +KGret, from the dots to the numbers.
-        right = 1 + text_w / dots_w
-        ax.add_line(
-            Line2D(
-                [-0.03, right],
-                [n_rows - 1.5, n_rows - 1.5],
-                transform=blended_transform_factory(ax.transAxes, ax.transData),
-                color=grey(0.30),
-                lw=0.5,
-                clip_on=False,
-            )
-        )
-        text_x = 1 + text_offset / dots_w
+        right = {k: 1 + inches / dots_w for k, inches in columns.items()}
         for y, (r, (_, _, fill)) in enumerate(zip(rows, ARMS, strict=True)):
             _, colour, share, other = fill
+            # Stem from dense top-5 to the arm, the net of its wins and losses.
+            ax.add_line(
+                Line2D(
+                    [reference, r["complete"]],
+                    [y, y],
+                    color=grey(0.6),
+                    lw=1.4,
+                    zorder=2,
+                )
+            )
             ax.plot(
                 r["complete"],
                 y,
                 marker="o",
-                markersize=7.9,
+                markersize=7.4,
                 markerfacecolor=mix(colour, share, other),
-                markeredgecolor=grey(0.75),
-                markeredgewidth=0.5,
+                markeredgecolor=grey(0.8),
+                markeredgewidth=0.6,
                 clip_on=False,
                 zorder=3,
             )
-            result = (
-                "reference"
-                if r["key"] == REFERENCE
-                else f"{r['wins']} / {r['losses']}, {format_p(r['p'])}"
-            )
+            weight = "bold" if r["key"] == "+KGret" else "normal"
+            cells = {"complete": str(r["complete"]), "p": "reference"}
+            if r["key"] != REFERENCE:
+                cells["paired"] = f"{r['wins']} / {r['losses']}"
+                cells["p"] = format_p(r["p"])
+            for column, text in cells.items():
+                ax.text(
+                    right[column],
+                    y,
+                    text,
+                    transform=beside,
+                    ha="right",
+                    va="center_baseline",
+                    fontsize=NUMBERS,
+                    fontweight=weight if column == "complete" else "normal",
+                )
+        for column, text in (
+            ("complete", "complete"),
+            ("paired", "win / loss"),
+            ("p", "$p$"),
+        ):
             ax.text(
-                text_x,
-                y,
-                result,
-                transform=blended_transform_factory(ax.transAxes, ax.transData),
-                ha="left",
-                va="center",
-                color=grey(0.75),
+                right[column],
+                -0.62,
+                text,
+                transform=beside,
+                ha="right",
+                va="baseline",
+                fontsize=HEADS,
+                fontstyle="italic",
+                color=grey(0.8),
             )
         ax.text(
-            text_x,
-            -0.72,
-            r"wins / losses, $p$",
-            transform=blended_transform_factory(ax.transAxes, ax.transData),
-            ha="left",
-            va="bottom",
-            style="italic",
-            color=grey(0.75),
-        )
-        ax.text(
-            -0.04,
-            -1.55,
+            0,
+            -1.4,
             title,
-            transform=blended_transform_factory(ax.transAxes, ax.transData),
+            transform=beside,
             ha="left",
             va="bottom",
-            fontsize=SMALL,
             fontweight="bold",
-            color=grey(0.85),
         )
 
     first = axes[0]
     for y, (_, label, _) in enumerate(ARMS):
         first.text(
-            -0.15 / dots_w,
+            -0.1 / widths[0],
             y,
             label,
             transform=blended_transform_factory(first.transAxes, first.transData),
             ha="right",
-            va="center",
+            va="center_baseline",
             fontweight="bold" if label == "+KGret" else "normal",
         )
     fig.text(
-        0.5,
-        0.04 / height,
-        "questions with every gold article supplied (of 100), budget of five passages",
+        # midway between the outer ends of the two count axes
+        (label_w + (x0 - gap - columns["p"])) / 2 / TEXT_WIDTH_IN,
+        0.03 / height,
+        "questions with every gold article supplied (of 100)",
         ha="center",
         va="bottom",
-        color=grey(0.75),
+        color=grey(0.8),
     )
 
     output.parent.mkdir(parents=True, exist_ok=True)

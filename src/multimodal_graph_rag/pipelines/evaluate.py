@@ -74,6 +74,9 @@ from .systems import (
 
 # The generator cap of every run made before the cap entered the run identity.
 LEGACY_GENERATOR_MAX_TOKENS = 800
+# Generators that report fewer tokens than the legacy cap on a reply it cut off.
+# Gemini 3.8 Flash reports 790 to 796 on replies that stop mid-sentence.
+LEGACY_CAPPED_REPLY_TOKENS = {"gemini-3.8-flash": 790}
 # Post hoc passes that grade the answer itself, so their verdicts do not carry
 # over to a regenerated answer; sufficiency judges only the evidence.
 ANSWER_PASSES = frozenset(
@@ -549,11 +552,22 @@ def _run_record(
     )
 
 
-def capped_records(
-    records: Sequence[Mapping[str, Any]], cap: int = LEGACY_GENERATOR_MAX_TOKENS
-) -> list[Mapping[str, Any]]:
-    """Records whose generator reply reached the cap, cut off or left empty."""
-    return [record for record in records if int(record["output_tokens"]) >= cap]
+def capped_records(records: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Records whose reply reached the legacy cap, cut off or left empty."""
+
+    def reached(record: Mapping[str, Any]) -> bool:
+        (generator,) = record["model_versions"]
+        cap = LEGACY_CAPPED_REPLY_TOKENS.get(generator, LEGACY_GENERATOR_MAX_TOKENS)
+        return int(record["output_tokens"]) >= cap
+
+    return [record for record in records if reached(record)]
+
+
+def _record_spend(record: Mapping[str, Any]) -> float:
+    """What one record cost, its answer and the judge calls stored with it."""
+    return float(record["cost_usd"]) + sum(
+        float(judge["cost_usd"]) for judge in record["raw_judges"].values() if judge
+    )
 
 
 def _regenerate(
@@ -616,10 +630,17 @@ def _regenerate(
         f"{LEGACY_GENERATOR_MAX_TOKENS}-token cap, {len(redone)} already done at "
         f"{context.max_tokens}"
     )
+    spent = sum(_record_spend(record) for record in redone.values())
     for number, record in enumerate(capped, 1):
         key = (record["question_id"], record["system"])
         if key in redone:
             continue
+        if settings.budget_usd is not None and spent > settings.budget_usd:
+            raise BudgetExceededError(
+                f"regeneration spend ${spent:.4f} exceeded budget_usd "
+                f"${settings.budget_usd:.4f} after {len(redone)} of {len(capped)} "
+                "answers; the trace is unchanged and the pass can be resumed"
+            )
         question = by_id[record["question_id"]]
         output = replay(record["system"], question, context, record["evidence"])
         bundle = output.evidence_bundle(settings.candidate_budget).to_dict()
@@ -660,6 +681,7 @@ def _regenerate(
         )
         new.write_jsonl(progress)
         redone[key] = json.loads(canonical_json(new.to_dict()))
+        spent += _record_spend(redone[key])
         print(
             f"  {number:3d}/{len(capped)}  {record['system']:<22} {question.question[:40]}"
         )

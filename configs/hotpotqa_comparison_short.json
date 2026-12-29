@@ -12,6 +12,7 @@
   "graph_version": "legacy-v1",
   "visual_retriever": "clip-vit-b32",
   "judge": "deepseek-v4-pro",
+  "judge_faithfulness": false,
   "vision_judge": "gpt-6.1-sol",
   "prompt_version": "short-v1",
   "seed": 20260903,

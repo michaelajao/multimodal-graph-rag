@@ -69,8 +69,8 @@ served through OpenRouter under one `OPENROUTER_API_KEY`. The open-weight
 generators are pinned to one upstream provider each, so the served
 quantisation cannot change between runs. The revision configs run five
 generators (Llama 4 Scout, GPT-6 Luna, Gemma 4 31B, Gemini 3.8 Flash and
-Qwen 3.8 Max). Prices are frozen per model in
-`configs/pricing_2026-10-20.json`.
+Qwen 3.8 Max), of which the paper reports four on each question set. Prices are
+frozen per model in `configs/pricing_2026-10-20.json`.
 `TESSERACT_CMD` points at the Tesseract binary if it is not on `PATH`. No key
 is required for a dry run.
 
@@ -106,7 +106,7 @@ the question-file checksum are written into every summary row.
 # 1. Build a corpus from its public dataset
 rag ingest --config configs/spiqa_cross_paper.json --papers 100
 
-# 2. Author question sets (each protocol is one command; all items need manual review)
+# 2. Author question sets (each protocol is one command; all items need review)
 rag questions --protocol figure --config configs/publaynet_figures_lean.json --image-dir publaynet_images --out data/questions/questions_publaynet_figures.json --target 35
 rag questions --protocol cross-paper --config configs/spiqa_cross_paper.json --corpus-dir spiqa_corpus --out data/questions/questions_spiqa_multihop_cross.json --target 50
 
@@ -297,12 +297,15 @@ The runs reported in the paper are complete: the HotpotQA bridge and
 comparison sets on five generators with every passage arm, the HippoRAG 2
 comparator and the control arms; the SPIQA cross-paper set on the same
 generators with the dense baseline, `+KG` and `+KGret`; and the SPIQA and
-PubLayNet figure sets on four generators. What was planned and not carried out
-is listed in the paper's table of deviations.
+PubLayNet figure sets on four generators. The paper leaves Gemini 3.8 Flash out
+of the HotpotQA and cross-paper results, because 283 of its answers there had
+reached the earlier 800-token cap. `scripts/text_set_report.py` computes those
+results with or without it. The paper lists the changes made to the reported
+analyses after data collection began.
 
 The judges, the question review and the triple labels are model judgements.
 They are checked by synthetic calibration, a second judge with an adjudicator
-on disagreements, and a blind audit by a third model. None of this is
+on disagreements, and blind audits by two further models. None of this is
 independent human annotation, and the paper's limitations say so.
 
 ## Development

@@ -114,7 +114,10 @@ def load_outcomes(
                 arrays["em"][i, j] = exact_match(answer, reference)
                 arrays["f1"][i, j] = token_f1(answer, reference)
                 arrays["contains"][i, j] = contains_reference(answer, reference)
-                arrays["acc"][i, j] = float(row["metrics"]["acc"])
+                # An empty answer is incorrect whatever the judge returned.
+                arrays["acc"][i, j] = (
+                    float(row["metrics"]["acc"]) if answer.strip() else 0.0
+                )
                 faith = row["metrics"]["faith"]
                 arrays["faith"][i, j] = np.nan if faith is None else float(faith)
                 arrays["complete"][i, j] = float(row["metrics"]["complete"])
