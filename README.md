@@ -120,7 +120,7 @@ rag evaluate --config configs/primary_revision.json --dry-run
 rag evaluate --config configs/primary_revision.json --limit 5      # pilot
 rag evaluate --config configs/primary_revision.json
 
-# 4. Retrieval-only comparison of every passage arm (pre-specified primary outcome)
+# 4. Retrieval-only comparison of every passage arm (gold-evidence completeness)
 rag retrieval-ab --config configs/primary_revision.json
 
 # 5. Judge passes over saved traces (resumable; each has a --dry-run)
@@ -225,16 +225,11 @@ rag multimodal-analysis --help      # --cluster paper does the same for one set
 python scripts/image_scope_retrieval.py artifacts/runs/image_scope_retrieval.json
 # Gold completeness of +PPR from the graph alone, against dense top-5 and +KGret
 python scripts/ppr_completeness.py --set bridge data/questions/questions_hotpotqa_bridge.json <5 traces> --set comparison data/questions/questions_hotpotqa_comparison.json <5 traces> --output artifacts/runs/ppr_completeness_hotpotqa.json
-# 300 further bridge questions from the same corpus pool, and the pooled analysis over old and new
-python scripts/extend_hotpotqa_questions.py --count 300 --output data/questions/questions_hotpotqa_bridge_ext300.json
-python scripts/pooled_extension.py --help
 # McNemar tests for +PPR, chance rates of the crop rankings, and the RQ3 contrasts outside the Holm family resampled by paper
 python scripts/revision_derived_checks.py artifacts/runs
 
 # Short-answer prompt (exact match), replaying the passages of a stored trace
 rag evaluate --config configs/hotpotqa_bridge_short.json --replay artifacts/runs/trace_<run>.jsonl --dry-run
-# Figure retrieval restricted to the question's paper ("retrieval_scope": "paper")
-rag evaluate --config configs/spiqa_native_visual_paper_scope_lean.json --dry-run
 ```
 
 `prompt_version` and `retrieval_scope` enter a run's identity hash only when
@@ -266,16 +261,17 @@ entailment label on a sample.
 Results pooled over generators come from `rag pooled-analysis`: a
 question-level cluster bootstrap for the intervals and a sign-flip permutation
 test on per-question mean differences for the p-values, Holm-adjusted within a
-family by `rag holm-family`. The five answers to one question are not treated
-as independent. `rag paired-analysis` gives the paired bootstrap and exact
+family by `rag holm-family`. The generators' answers to one question are
+not treated as independent. `rag paired-analysis` gives the paired bootstrap and exact
 McNemar test for one generator's detail file.
 
 Every run also scores answers against the reference with `em`, `f1`, and
 `contains` alongside the judge verdict. `f1` follows the official HotpotQA
 scorer, including its yes/no rule, and `contains` matches whole tokens. On
-HotpotQA, where the reference is a short span, exact match and F1 are the
-benchmark's own metrics and carry the graph claims, because they involve no
-judge model.
+HotpotQA, where the reference is a short span, exact match is the planned
+primary outcome of the answer comparison. The paper reports containment and
+judge accuracy beside it, because exact match depends heavily on answer format
+under the prompt used.
 
 ## Provenance rules
 

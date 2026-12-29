@@ -8,9 +8,9 @@ channel the generation-stage ``+KG`` system structurally excludes, because its
 provenance filter restricts graph facts to documents dense retrieval already
 returned.
 
-The retrieval-only A/B in :func:`bridge_report` measures the pre-registered
-primary outcome without any generation: the fraction of questions whose full
-gold provenance is in the candidate set before and after expansion.
+The retrieval-only A/B in :func:`bridge_report` measures gold-evidence
+completeness without any generation: the fraction of questions whose full gold
+provenance is in the candidate set before and after expansion.
 """
 
 from __future__ import annotations
