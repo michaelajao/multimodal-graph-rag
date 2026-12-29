@@ -26,6 +26,6 @@
     "bootstrap_iterations": 10000,
     "multiplicity_correction": "holm",
     "status": "arm implemented; not yet run",
-    "note": "personalised PageRank over the shared graph on the original 100 bridge questions. Only +PPR runs here; dense top-5 and +KGret come from the stored traces, joined with scripts/pooled_extension.py."
+    "note": "personalised PageRank over the shared graph on the original 100 bridge questions. Only +PPR runs here; dense top-5 and +KGret come from the stored traces."
   }
 }
